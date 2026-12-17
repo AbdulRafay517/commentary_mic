@@ -1,0 +1,29 @@
+package com.commentarymic.app.session
+
+import com.commentarymic.app.audio.EngineStats
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ControllerLogicTest {
+    private fun statsWithFlags(flags: Long) = EngineStats.from(LongArray(EngineStats.SIZE).also { it[13] = flags })
+
+    @Test fun matchingRouteIsVerified() = assertEquals(RouteCheck.Verified, verifyRoute(5, 7, 5, 7))
+    @Test fun defaultRequestAcceptsAnyActual() = assertEquals(RouteCheck.Verified, verifyRoute(0, 0, 3, 4))
+    @Test fun wrongOutputIsMismatch() = assertEquals(RouteCheck.Mismatch(inputOk = true, outputOk = false), verifyRoute(5, 7, 5, 9))
+    @Test fun unknownActualIsUnconfirmed() = assertEquals(RouteCheck.Unconfirmed, verifyRoute(5, 7, 0, 7))
+
+    @Test fun removedOutputIsOutputLost() =
+        assertEquals(listOf(SessionEvent.OutputLost), lossEvents(5, 7, setOf(7), null))
+
+    @Test fun inputLossWinsOverOutputLoss() =
+        assertEquals(listOf(SessionEvent.InputLost), lossEvents(5, 7, setOf(5, 7), null))
+
+    @Test fun engineOutputLostFlagIsOutputLost() =
+        assertEquals(listOf(SessionEvent.OutputLost), lossEvents(5, 7, emptySet(), statsWithFlags(2)))
+
+    @Test fun engineInputLostFlagIsInputLost() =
+        assertEquals(listOf(SessionEvent.InputLost), lossEvents(5, 7, emptySet(), statsWithFlags(1)))
+
+    @Test fun unrelatedRemovalIsIgnored() =
+        assertEquals(emptyList<SessionEvent>(), lossEvents(5, 7, setOf(99), statsWithFlags(4)))
+}
