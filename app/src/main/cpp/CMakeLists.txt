@@ -6,5 +6,5 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(oboe REQUIRED CONFIG)
 
-add_library(commentarymic SHARED jni_bridge.cpp)
+add_library(commentarymic SHARED jni_bridge.cpp AudioEngine.cpp)
 target_link_libraries(commentarymic oboe::oboe log android)

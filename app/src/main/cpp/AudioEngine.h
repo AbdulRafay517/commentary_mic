@@ -1,0 +1,63 @@
+#pragma once
+
+#include <oboe/Oboe.h>
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+#include "SpscRingBuffer.h"
+
+// Two independent Oboe callback streams. The input callback is the only producer and fans
+// captured PCM into a playback ring and a recording ring; losing the output never stops capture.
+class AudioEngine {
+ public:
+    static constexpr int kStatsSize = 14;
+    static constexpr int32_t kSampleRate = 48000;
+    static constexpr int32_t kRecordRingFrames = 2 * kSampleRate;
+
+    AudioEngine();
+    ~AudioEngine();
+
+    oboe::Result start(int32_t inputDeviceId, int32_t outputDeviceId, int32_t inputPreset);
+    void stop();
+    void closeOutput();
+    int32_t readRecording(float* dst, int32_t maxFrames);
+    void stats(int64_t* out);
+
+ private:
+    class InputCallback;
+    class OutputCallback;
+
+    oboe::DataCallbackResult onInput(const float* data, int32_t frames);
+    oboe::DataCallbackResult onOutput(float* data, int32_t frames);
+    void closeAllLocked();
+    void resetCountersLocked();
+
+    std::mutex lifecycleMutex_;  // never taken in data callbacks
+    std::shared_ptr<InputCallback> inputCallback_;
+    std::shared_ptr<OutputCallback> outputCallback_;
+    std::shared_ptr<oboe::AudioStream> input_;
+    std::shared_ptr<oboe::AudioStream> output_;
+    std::unique_ptr<SpscRingBuffer> playbackRing_;
+    std::unique_ptr<SpscRingBuffer> recordRing_;
+
+    int32_t targetPlaybackFrames_ = 0;
+    int32_t maxPlaybackFrames_ = 0;
+    int32_t actualInputId_ = 0;
+    int32_t actualOutputId_ = 0;
+    int32_t sampleRate_ = 0;
+    int64_t lastInputXRuns_ = 0;
+    int64_t lastOutputXRuns_ = 0;
+
+    std::atomic<int64_t> inputFrames_{0};
+    std::atomic<int64_t> outputFrames_{0};
+    std::atomic<int64_t> underrunFrames_{0};
+    std::atomic<int64_t> trimmedFrames_{0};
+    std::atomic<int64_t> recordOverflowFrames_{0};
+    std::atomic<bool> inputLost_{false};
+    std::atomic<bool> outputLost_{false};
+    std::atomic<bool> outputOpen_{false};
+};
