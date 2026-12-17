@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -64,6 +65,26 @@ class Phase0ScreenTest {
         state = SessionState.ACTIVE
         rule.waitForIdle()
         rule.onNodeWithTag("mic-button").performClick()
+        assertEquals(listOf("start", "stop"), calls)
+    }
+
+    @Test fun holdSurvivesFingerDriftInScrollableList() {
+        val many = (1..30).map { RecordingItem(java.io.File("/sdcard/cm-$it.m4a"), 1_000L) }
+        rule.setContent {
+            Phase0Screen(
+                ui = SessionUi(state = SessionState.IDLE),
+                selection = selection(InteractionMode.HOLD).copy(recordings = many),
+                actions = actions,
+            )
+        }
+        rule.onNodeWithTag("mic-button").performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(0f, -150f))
+        }
+        rule.waitForIdle()
+        assertEquals(listOf("start"), calls)
+        rule.onNodeWithTag("mic-button").performTouchInput { up() }
+        rule.waitForIdle()
         assertEquals(listOf("start", "stop"), calls)
     }
 

@@ -4,7 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -217,12 +218,21 @@ private fun toggleSession(state: SessionState, onStart: () -> Unit, onStop: () -
 
 private fun talkGesture(mode: InteractionMode, onStart: () -> Unit, onStop: () -> Unit, toggle: () -> Unit): Modifier =
     if (mode == InteractionMode.HOLD) {
+        // Consume every change until all fingers lift, so a scrolling parent can never steal the
+        // hold (FR-04); finally guarantees the stop even if the gesture is cancelled.
         Modifier.pointerInput(Unit) {
-            detectTapGestures(onPress = {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false).consume()
                 onStart()
-                tryAwaitRelease()
-                onStop()
-            })
+                try {
+                    do {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    onStop()
+                }
+            }
         }
     } else {
         Modifier.clickable(onClick = toggle)
