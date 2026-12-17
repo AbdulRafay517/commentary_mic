@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900">
+<defs><style>
+.t{font: bold 25px Arial;fill:#172033}.h{font:bold 19px Arial;fill:#172033}.p{font:16px Arial;fill:#263247}
+.box{fill:#f5f7fb;stroke:#52627a;stroke-width:2;rx:16}.blue{fill:#e8f1ff;stroke:#3973c6;stroke-width:2;rx:16}
+.green{fill:#e8f7ef;stroke:#31845b;stroke-width:2;rx:16}.orange{fill:#fff2df;stroke:#bd7a24;stroke-width:2;rx:16}
+.arrow{stroke:#46566e;stroke-width:3;fill:none;marker-end:url(#a)}
+</style><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#46566e"/></marker></defs>
+<text x="700" y="45" text-anchor="middle" class="t">Commentary Mic — High-Level Architecture</text>
+<rect x="60" y="90" width="1280" height="125" class="blue"/>
+<text x="700" y="128" text-anchor="middle" class="h">Presentation — Jetpack Compose / Material 3</text>
+<text x="700" y="163" text-anchor="middle" class="p">Onboarding · Live microphone · Device selection · Recordings · Playback · Settings · Diagnostics</text>
+<path d="M700 215 V260" class="arrow"/>
+<rect x="60" y="265" width="1280" height="120" class="box"/>
+<text x="700" y="305" text-anchor="middle" class="h">Domain / Application Coordination</text>
+<text x="700" y="342" text-anchor="middle" class="p">SessionCoordinator · AudioDeviceManager · RecordingManager · ProcessingManager · HapticManager · SettingsManager</text>
+<path d="M700 385 V430" class="arrow"/>
+<rect x="60" y="435" width="1280" height="170" class="green"/>
+<text x="700" y="475" text-anchor="middle" class="h">Audio Execution — Foreground Service + Native Audio Engine</text>
+<rect x="100" y="500" width="265" height="75" class="box"/><text x="232" y="530" text-anchor="middle" class="h">Audio Input</text><text x="232" y="555" text-anchor="middle" class="p">Oboe / AAudio</text>
+<rect x="415" y="500" width="265" height="75" class="box"/><text x="547" y="530" text-anchor="middle" class="h">PCM Distribution</text><text x="547" y="555" text-anchor="middle" class="p">Bounded SPSC queues</text>
+<rect x="730" y="500" width="265" height="75" class="box"/><text x="862" y="530" text-anchor="middle" class="h">Live Playback</text><text x="862" y="555" text-anchor="middle" class="p">Selected output route</text>
+<rect x="1045" y="500" width="250" height="75" class="orange"/><text x="1170" y="530" text-anchor="middle" class="h">Recording Worker</text><text x="1170" y="555" text-anchor="middle" class="p">AAC encoder / M4A</text>
+<path d="M365 538 H410 M680 538 H725 M680 555 H1040" class="arrow"/>
+<path d="M700 605 V650" class="arrow"/>
+<rect x="60" y="655" width="1280" height="160" class="box"/>
+<text x="700" y="695" text-anchor="middle" class="h">Persistence &amp; Android Platform Integration</text>
+<text x="700" y="735" text-anchor="middle" class="p">Room metadata · DataStore preferences · Storage Access Framework · AudioManager / device routing</text>
+<text x="700" y="770" text-anchor="middle" class="p">MediaCodec · Bluetooth / USB · Audio focus · Notifications · VibratorManager / haptic feedback</text>
+</svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="700" viewBox="0 0 1400 700">
+<defs><style>
+.t{font:bold 26px Arial;fill:#172033}.h{font:bold 20px Arial;fill:#172033}.p{font:16px Arial;fill:#263247}
+.b{fill:#e8f1ff;stroke:#3973c6;stroke-width:2;rx:16}.g{fill:#e8f7ef;stroke:#31845b;stroke-width:2;rx:16}.o{fill:#fff2df;stroke:#bd7a24;stroke-width:2;rx:16}
+.a{stroke:#46566e;stroke-width:3;fill:none;marker-end:url(#m)}
+</style><marker id="m" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#46566e"/></marker></defs>
+<text x="700" y="48" text-anchor="middle" class="t">Independent Live Playback and Recording Pipeline</text>
+<rect x="65" y="260" width="230" height="120" class="b"/><text x="180" y="305" text-anchor="middle" class="h">Microphone</text><text x="180" y="338" text-anchor="middle" class="p">PCM capture callback</text>
+<rect x="380" y="260" width="260" height="120" class="g"/><text x="510" y="305" text-anchor="middle" class="h">PCM Fan-out</text><text x="510" y="338" text-anchor="middle" class="p">Two bounded queues</text>
+<rect x="760" y="105" width="265" height="125" class="b"/><text x="892" y="150" text-anchor="middle" class="h">Playback Consumer</text><text x="892" y="183" text-anchor="middle" class="p">Gain / output callback</text>
+<rect x="1120" y="105" width="220" height="125" class="b"/><text x="1230" y="150" text-anchor="middle" class="h">Selected Output</text><text x="1230" y="183" text-anchor="middle" class="p">Speaker / headset</text>
+<rect x="760" y="465" width="265" height="125" class="o"/><text x="892" y="510" text-anchor="middle" class="h">Recording Worker</text><text x="892" y="543" text-anchor="middle" class="p">AAC-LC encode / mux</text>
+<rect x="1120" y="465" width="220" height="125" class="o"/><text x="1230" y="510" text-anchor="middle" class="h">M4A File</text><text x="1230" y="543" text-anchor="middle" class="p">User-selected folder</text>
+<path d="M295 320 H375 M640 295 L755 170 M1025 167 H1115 M640 345 L755 525 M1025 527 H1115" class="a"/>
+<text x="700" y="660" text-anchor="middle" class="p">Capture callback performs no file I/O, encoding, blocking locks, or UI work.</text>
+<text x="700" y="685" text-anchor="middle" class="p">Playback and recording fail independently; recording queue overflow is an integrity failure.</text>
+</svg>
