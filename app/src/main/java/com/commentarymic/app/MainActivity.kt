@@ -183,6 +183,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Phase 0 has no foreground service, so Android would feed a backgrounded app silence and the
+    // take would be saved as COMPLETED (NFR-03). End the session instead; rotation is not leaving.
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) vm.stop()
+    }
+
     // FR-15: keep the screen on only while a session is running and this UI is visible.
     private fun keepScreenOnWhileSessionRuns() {
         lifecycleScope.launch {
