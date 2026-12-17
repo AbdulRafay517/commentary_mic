@@ -71,6 +71,7 @@ class AacRecorder(
     private var track = -1
     private var muxerStarted = false
     private var framesQueued = 0L
+    private var released = false
 
     private val bytesPerFrame = 2 * channelCount
 
@@ -86,7 +87,12 @@ class AacRecorder(
             configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             start()
         }
-        muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        } catch (e: IOException) {
+            abort()
+            throw e
+        }
     }
 
     fun encode(pcm16: ByteArray, byteCount: Int) {
@@ -108,7 +114,7 @@ class AacRecorder(
     fun finish(): EncodeResult {
         if (framesQueued == 0L) {
             release()
-            if (!file.delete() && file.exists()) throw IOException("Could not delete empty recording ${file.name}")
+            deleteFile()
             return EncodeResult(0, 0, actualBitRate)
         }
         try {
@@ -120,16 +126,40 @@ class AacRecorder(
             codec.queueInputBuffer(index, 0, 0, presentationUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drain(endOfStream = true)
             muxer.stop()
-            return EncodeResult(framesQueued, presentationUs(), actualBitRate)
-        } finally {
-            release()
+        } catch (e: Exception) {
+            abort()
+            throw e
         }
+        release()
+        return EncodeResult(framesQueued, presentationUs(), actualBitRate)
+    }
+
+    /** Releases whatever was created and deletes the unfinished file. Safe after any failure; idempotent. */
+    fun abort() {
+        if (!released) {
+            released = true
+            if (::codec.isInitialized) {
+                try {
+                    codec.stop()
+                } catch (_: IllegalStateException) {
+                    // Codec already stopped or in its error state; release() below still frees it.
+                }
+                codec.release()
+            }
+            if (::muxer.isInitialized) muxer.release()
+        }
+        deleteFile()
     }
 
     private fun release() {
+        released = true
         codec.stop()
         codec.release()
         muxer.release()
+    }
+
+    private fun deleteFile() {
+        if (!file.delete() && file.exists()) throw IOException("Could not delete unfinished recording ${file.name}")
     }
 
     private fun presentationUs(): Long = framesQueued * 1_000_000L / sampleRate

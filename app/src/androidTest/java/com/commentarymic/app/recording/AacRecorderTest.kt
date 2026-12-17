@@ -43,6 +43,24 @@ class AacRecorderTest {
         assertFalse(file.exists())
     }
 
+    @Test fun abortReleasesAndDeletesPartialFile() {
+        val file = File(dir, "partial.m4a").apply { delete() }
+        val recorder = AacRecorder(file, 48000).apply { start() }
+        val bytes = ByteArray(960 * 2)
+        repeat(10) { recorder.encode(bytes, bytes.size) }
+        recorder.abort()
+        recorder.abort() // idempotent
+        assertFalse(file.exists())
+    }
+
+    @Test fun failedStartCanBeAborted() {
+        val file = File(dir, "missing-dir/x.m4a")
+        val recorder = AacRecorder(file, 48000)
+        assertTrue(runCatching { recorder.start() }.isFailure)
+        recorder.abort() // must not throw: the codec created before the muxer failed is released
+        assertFalse(file.exists())
+    }
+
     @Test fun bitrateIsClampedToEncoderRange() {
         val recorder = AacRecorder(File(dir, "rate.m4a"), 48000)
         assertTrue("actualBitRate=${recorder.actualBitRate}", recorder.actualBitRate in 1..320_000)

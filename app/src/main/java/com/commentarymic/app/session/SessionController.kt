@@ -61,6 +61,13 @@ fun lossEvents(selectedIn: Int, selectedOut: Int, removedIds: Set<Int>, stats: E
     else -> emptyList()
 }
 
+/** A FAILED take is deleted, never offered as the last recording. */
+fun publishableRecording(status: RecordingStatus, file: File?): File? =
+    file?.takeIf { status != RecordingStatus.FAILED && it.exists() }
+
+/** While live, the recorder thread only exits on failure (NFR-03: surface it, don't keep "recording"). */
+fun recorderDied(error: Throwable?, threadAlive: Boolean): Boolean = error != null || !threadAlive
+
 data class SessionUi(
     val state: SessionState = SessionState.IDLE,
     val input: AudioDeviceOption? = null,
@@ -176,6 +183,7 @@ class SessionController(private val context: Context, private val scope: Corouti
         } catch (e: Exception) {
             Log.e(TAG, "recording failed", e)
             rec.error = e
+            runCatching { rec.recorder.abort() }.onFailure { Log.e(TAG, "recorder cleanup failed", it) }
         }
     }
 
@@ -188,6 +196,10 @@ class SessionController(private val context: Context, private val scope: Corouti
             _ui.update { it.copy(stats = stats, elapsedMs = SystemClock.elapsedRealtime() - activeSince) }
             val ui = _ui.value
             lossEvents(ui.input?.id ?: 0, ui.output?.id ?: 0, removedIds, stats).forEach(::handleLoss)
+            val rec = recording
+            if (rec != null && recorderDied(rec.error, rec.thread.isAlive) && dispatch(SessionEvent.StopRequested)) {
+                finishSession()
+            }
         }
     }
 
@@ -226,7 +238,7 @@ class SessionController(private val context: Context, private val scope: Corouti
             finalStats.recordOverflowFrames > 0 -> "Recording incomplete — audio was dropped"
             else -> _ui.value.message
         }
-        val saved = rec?.file?.takeIf { it.exists() }
+        val saved = publishableRecording(status, rec?.file)
         val final = reduce(_ui.value.state, event)
         _ui.update { it.copy(stats = finalStats) }
         appendReport(final, status, saved)
