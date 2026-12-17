@@ -3,7 +3,6 @@
 #include <android/log.h>
 
 #include <algorithm>
-#include <cstring>
 
 namespace {
 constexpr const char* kTag = "CommentaryMicEngine";
@@ -64,19 +63,7 @@ oboe::DataCallbackResult AudioEngine::onInput(const float* data, int32_t frames)
 }
 
 oboe::DataCallbackResult AudioEngine::onOutput(float* data, int32_t frames) {
-    // Bound monitoring latency when the input clock runs faster than the output clock.
-    const int32_t available = playbackRing_->available();
-    if (available > maxPlaybackFrames_) {
-        trimmedFrames_.fetch_add(playbackRing_->discard(available - targetPlaybackFrames_),
-                                 std::memory_order_relaxed);
-    }
-    const int32_t got = playbackRing_->read(data, frames);
-    if (got < frames) {
-        std::memset(data + got, 0, sizeof(float) * (frames - got));
-        if (inputFrames_.load(std::memory_order_relaxed) > 0) {
-            underrunFrames_.fetch_add(frames - got, std::memory_order_relaxed);
-        }
-    }
+    playbackPump_.pull(*playbackRing_, data, frames, inputFrames_.load(std::memory_order_relaxed) > 0);
     outputFrames_.fetch_add(frames, std::memory_order_relaxed);
     return oboe::DataCallbackResult::Continue;
 }
@@ -123,12 +110,12 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
         return result;
     }
 
+    const int32_t inBurst = input_->getFramesPerBurst();
     const int32_t outBurst = output_->getFramesPerBurst();
-    const int32_t burst = std::max(input_->getFramesPerBurst(), outBurst);
+    const PlaybackTargets targets = playbackTargets(inBurst, outBurst);
     output_->setBufferSizeInFrames(2 * outBurst);
-    targetPlaybackFrames_ = 2 * outBurst;
-    maxPlaybackFrames_ = 4 * outBurst;
-    playbackRing_ = std::make_unique<SpscRingBuffer>(8 * burst);
+    playbackPump_.configure(targets);
+    playbackRing_ = std::make_unique<SpscRingBuffer>(targets.max + 8 * std::max(inBurst, outBurst));
     recordRing_ = std::make_unique<SpscRingBuffer>(kRecordRingFrames);
     actualInputId_ = input_->getDeviceId();
     actualOutputId_ = output_->getDeviceId();
@@ -181,8 +168,8 @@ void AudioEngine::stats(int64_t* out) {
     }
     out[0] = inputFrames_.load(std::memory_order_relaxed);
     out[1] = outputFrames_.load(std::memory_order_relaxed);
-    out[2] = underrunFrames_.load(std::memory_order_relaxed);
-    out[3] = trimmedFrames_.load(std::memory_order_relaxed);
+    out[2] = playbackPump_.underrunFrames();
+    out[3] = trimmedFrames_.load(std::memory_order_relaxed) + playbackPump_.trimmedFrames();
     out[4] = recordOverflowFrames_.load(std::memory_order_relaxed);
     out[5] = lastInputXRuns_;
     out[6] = lastOutputXRuns_;
@@ -195,24 +182,25 @@ void AudioEngine::stats(int64_t* out) {
     out[13] = (inputLost ? 1 : 0) | (outputLost_.load(std::memory_order_relaxed) ? 2 : 0) | (outputOpen ? 4 : 0);
 }
 
+// Output first: stopping input can take ~200 ms, and an output still running against a ring
+// that is no longer being filled would count that shutdown as monitoring gaps.
 void AudioEngine::closeAllLocked() {
     outputOpen_.store(false, std::memory_order_relaxed);
-    if (input_) {
-        input_->stop();
-        input_->close();
-        input_.reset();
-    }
     if (output_) {
         output_->stop();
         output_->close();
         output_.reset();
+    }
+    if (input_) {
+        input_->stop();
+        input_->close();
+        input_.reset();
     }
 }
 
 void AudioEngine::resetCountersLocked() {
     inputFrames_ = 0;
     outputFrames_ = 0;
-    underrunFrames_ = 0;
     trimmedFrames_ = 0;
     recordOverflowFrames_ = 0;
     inputLost_ = false;

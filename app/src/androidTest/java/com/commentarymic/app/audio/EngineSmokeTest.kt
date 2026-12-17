@@ -49,6 +49,14 @@ class EngineSmokeTest {
         assertFalse(after.inputLost)
     }
 
+    @Test fun stoppingDoesNotCountMonitoringGaps() {
+        assertEquals(0, NativeEngine.nativeStart(0, 0, InputPreset.VOICE_RECOGNITION.oboe))
+        Thread.sleep(1_000)
+        NativeEngine.nativeStop()
+        val s = stats()
+        assertTrue("underrunFrames=${s.underrunFrames}", s.underrunFrames < 2_400) // < 50 ms
+    }
+
     @Test fun stopIsIdempotent() {
         NativeEngine.nativeStop()
         NativeEngine.nativeStop()

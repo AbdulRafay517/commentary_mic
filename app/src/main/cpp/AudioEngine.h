@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "PlaybackPolicy.h"
 #include "SpscRingBuffer.h"
 
 // Two independent Oboe callback streams. The input callback is the only producer and fans
@@ -44,8 +45,7 @@ class AudioEngine {
     std::unique_ptr<SpscRingBuffer> playbackRing_;
     std::unique_ptr<SpscRingBuffer> recordRing_;
 
-    int32_t targetPlaybackFrames_ = 0;
-    int32_t maxPlaybackFrames_ = 0;
+    PlaybackPump playbackPump_;
     int32_t actualInputId_ = 0;
     int32_t actualOutputId_ = 0;
     int32_t sampleRate_ = 0;
@@ -54,7 +54,6 @@ class AudioEngine {
 
     std::atomic<int64_t> inputFrames_{0};
     std::atomic<int64_t> outputFrames_{0};
-    std::atomic<int64_t> underrunFrames_{0};
     std::atomic<int64_t> trimmedFrames_{0};
     std::atomic<int64_t> recordOverflowFrames_{0};
     std::atomic<bool> inputLost_{false};
