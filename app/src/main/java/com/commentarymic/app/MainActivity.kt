@@ -215,10 +215,11 @@ class MainActivity : ComponentActivity() {
     }
 
     // A hold session needs a finger on the screen and has no foreground service: leaving ends it,
-    // or Android would feed it silence and the take would pass as COMPLETED (NFR-03).
+    // or Android would feed it silence and the take would pass as COMPLETED (NFR-03). A rotation
+    // recreates the activity and drops the press too, so it ends the session just the same.
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && vm.controller.ui.value.mode == InteractionMode.HOLD) vm.stop()
+        if (vm.controller.ui.value.mode == InteractionMode.HOLD) vm.stop()
     }
 
     // FR-15: keep the screen on only while a session runs, this UI is visible, and the setting allows it.

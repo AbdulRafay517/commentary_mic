@@ -20,6 +20,7 @@ import com.commentarymic.app.service.SessionService
 import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.session.SessionRequest
 import com.commentarymic.app.session.SessionState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -130,16 +131,26 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBanner(message: String?) = picks.update { it.copy(banner = message) }
 
-    fun start() = withRequest(controller::start)
+    // The onboarding test's auto-stop; any other start or stop must disarm it or it ends the wrong session.
+    private var testTimer: Job? = null
+
+    fun start() {
+        testTimer?.cancel()
+        withRequest(controller::start)
+    }
 
     // A toggle session may outlive the screen, so it runs under the microphone foreground service,
     // which Android only lets the app start while it is visible: that is now, on this tap.
     fun toggle() = withRequest {
+        testTimer?.cancel()
         SessionService.start(getApplication())
         controller.toggle(it)
     }
 
-    fun stop() = controller.stop()
+    fun stop() {
+        testTimer?.cancel()
+        controller.stop()
+    }
 
     /** A tap that cannot start anything (a device is missing) still answers, with a warning buzz. */
     fun invalid() = graph.playIfEnabled(HapticEvent.INVALID_OPERATION)
@@ -157,8 +168,9 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Onboarding's route check: 3 s of live monitoring, then the take is thrown away. */
     fun startTest() {
+        testTimer?.cancel()
         withRequest { controller.start(it.copy(test = true)) }
-        viewModelScope.launch {
+        testTimer = viewModelScope.launch {
             delay(TEST_SESSION_MS)
             controller.stop()
         }

@@ -58,12 +58,22 @@ AudioEngine::AudioEngine()
 AudioEngine::~AudioEngine() { stop(); }
 
 oboe::DataCallbackResult AudioEngine::onInput(const float* in, int32_t frames) {
-    const float* data = in;
     const float gain = gain_.load(std::memory_order_relaxed);
-    if (gain != 1.f && frames <= static_cast<int32_t>(gainScratch_.size())) {
-        applyGain(in, gainScratch_.data(), frames, gain);
-        data = gainScratch_.data();
+    const auto capacity = static_cast<int32_t>(gainScratch_.size());
+    if (gain == 1.f || capacity <= 0) {
+        fanOut(in, frames);
+    } else {
+        // A callback can exceed the scratch buffer: gain it in pieces rather than skip it.
+        for (int32_t offset = 0; offset < frames; offset += capacity) {
+            const int32_t n = std::min(capacity, frames - offset);
+            applyGain(in + offset, gainScratch_.data(), n, gain);
+            fanOut(gainScratch_.data(), n);
+        }
     }
+    return oboe::DataCallbackResult::Continue;
+}
+
+void AudioEngine::fanOut(const float* data, int32_t frames) {
     float peak = 0.f;
     for (int32_t i = 0; i < frames; ++i) peak = std::max(peak, std::fabs(data[i]));
     const auto peakMilli = static_cast<int32_t>(peak * 1000.f);
@@ -81,7 +91,6 @@ oboe::DataCallbackResult AudioEngine::onInput(const float* in, int32_t frames) {
         recordRingPeakFrames_.store(fill, std::memory_order_relaxed);  // single writer: this callback
     }
     inputFrames_.fetch_add(frames, std::memory_order_relaxed);
-    return oboe::DataCallbackResult::Continue;
 }
 
 oboe::DataCallbackResult AudioEngine::onOutput(float* data, int32_t frames) {
@@ -137,8 +146,8 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
         return result;
     }
 
-    const int32_t inBurst = input_->getFramesPerBurst();
-    const int32_t outBurst = output_->getFramesPerBurst();
+    const int32_t inBurst = inputBurst_ = input_->getFramesPerBurst();
+    const int32_t outBurst = outputBurst_ = output_->getFramesPerBurst();
     const PlaybackTargets targets = playbackTargets(inBurst, outBurst);
     output_->setBufferSizeInFrames(2 * outBurst);
     playbackPump_.configure(targets);
@@ -229,6 +238,8 @@ void AudioEngine::stats(int64_t* out) {
     out[13] = (inputLost ? 1 : 0) | (outputLost_.load(std::memory_order_relaxed) ? 2 : 0) | (outputOpen ? 4 : 0);
     out[14] = recordRingPeakFrames_.load(std::memory_order_relaxed);
     out[15] = inputPeakMilli_.exchange(0, std::memory_order_relaxed);
+    out[16] = inputBurst_;
+    out[17] = outputBurst_;
 }
 
 // Output first: stopping input can take ~200 ms, and an output still running against a ring
@@ -263,4 +274,6 @@ void AudioEngine::resetCountersLocked() {
     actualInputId_ = 0;
     actualOutputId_ = 0;
     sampleRate_ = 0;
+    inputBurst_ = 0;
+    outputBurst_ = 0;
 }

@@ -55,6 +55,7 @@ private fun LiveCounters(stats: EngineStats?) {
             }
             Line("Sample rate", "${stats.sampleRate} Hz")
             Line("Input / output device id", "${stats.actualInputId} / ${stats.actualOutputId}")
+            Line("Burst in / out", "${stats.inputBurstFrames} / ${stats.outputBurstFrames} frames")
             Line("Input latency", ms(stats.inputLatencyMs))
             Line("Output latency", ms(stats.outputLatencyMs))
             Line("Estimated end-to-end", ms(stats.estimatedLatencyMs))
