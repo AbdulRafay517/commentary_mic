@@ -1,0 +1,211 @@
+package com.commentarymic.app
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.os.Environment
+import android.util.Log
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewModelScope
+import com.commentarymic.app.audio.AudioDeviceOption
+import com.commentarymic.app.audio.InputPreset
+import com.commentarymic.app.audio.deviceChanges
+import com.commentarymic.app.audio.listDevices
+import com.commentarymic.app.recording.probeM4a
+import com.commentarymic.app.session.SessionController
+import com.commentarymic.app.session.SessionState
+import com.commentarymic.app.ui.InteractionMode
+import com.commentarymic.app.ui.Phase0Actions
+import com.commentarymic.app.ui.Phase0Screen
+import com.commentarymic.app.ui.RecordingItem
+import com.commentarymic.app.ui.Selection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
+
+private val busyStates = setOf(
+    SessionState.PREPARING, SessionState.ACTIVE, SessionState.OUTPUT_LOST,
+    SessionState.INPUT_LOST, SessionState.STOPPING, SessionState.FINALIZING,
+)
+
+class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
+    private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    // Not viewModelScope: the stop issued from onCleared must still close the mic and finalize the file.
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val controller = SessionController(app, sessionScope)
+    private val _selection = MutableStateFlow(Selection())
+    val selection: StateFlow<Selection> = _selection.asStateFlow()
+    private var player: MediaPlayer? = null
+
+    init {
+        refreshDevices()
+        refreshRecordings()
+        viewModelScope.launch { deviceChanges(audioManager).collect { refreshDevices() } }
+        viewModelScope.launch {
+            controller.ui.collect {
+                if (it.state == SessionState.COMPLETED || it.state == SessionState.FAILED) refreshRecordings()
+            }
+        }
+    }
+
+    // Selections stay in memory only in Phase 0; a removed device falls back to the first available one.
+    private fun refreshDevices() = _selection.update { s ->
+        val inputs = listDevices(audioManager, inputs = true)
+        val outputs = listDevices(audioManager, inputs = false)
+        s.copy(
+            inputs = inputs,
+            outputs = outputs,
+            input = inputs.firstOrNull { it.id == s.input?.id } ?: inputs.firstOrNull(),
+            output = outputs.firstOrNull { it.id == s.output?.id } ?: outputs.firstOrNull(),
+        )
+    }
+
+    private fun refreshRecordings() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(getApplication<Application>().getExternalFilesDir(Environment.DIRECTORY_MUSIC), "recordings")
+            val items = dir.listFiles { f -> f.extension == "m4a" }.orEmpty()
+                .sortedByDescending { it.lastModified() }
+                .map { RecordingItem(it, probeM4a(it)?.durationUs?.div(1000)) }
+            _selection.update { it.copy(recordings = items) }
+        }
+    }
+
+    fun selectInput(d: AudioDeviceOption) = _selection.update { it.copy(input = d) }
+    fun selectOutput(d: AudioDeviceOption) = _selection.update { it.copy(output = d) }
+    fun selectPreset(p: InputPreset) = _selection.update { it.copy(preset = p) }
+    fun selectMode(m: InteractionMode) = _selection.update { it.copy(mode = m) }
+    fun setPermissionMessage(message: String?) = _selection.update { it.copy(permissionMessage = message) }
+
+    fun start() = withSelection(controller::start)
+    fun toggle() = withSelection(controller::toggle)
+
+    private fun withSelection(go: (AudioDeviceOption, AudioDeviceOption, InputPreset) -> Unit) {
+        val s = _selection.value
+        val input = s.input ?: return
+        val output = s.output ?: return
+        stopPlayback()
+        go(input, output, s.preset)
+    }
+
+    fun stop() = controller.stop()
+
+    fun play(file: File) {
+        stopPlayback()
+        try {
+            player = MediaPlayer().apply {
+                setDataSource(file.path)
+                prepare()
+                start()
+            }
+        } catch (e: IOException) {
+            Log.e("Phase0ViewModel", "playback failed for ${file.name}", e)
+        }
+    }
+
+    private fun stopPlayback() {
+        player?.release()
+        player = null
+    }
+
+    override fun onCleared() {
+        stopPlayback()
+        controller.stop()
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private val vm: Phase0ViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        keepScreenOnWhileSessionRuns()
+        setContent {
+            val context = LocalContext.current
+            val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            val ui by vm.controller.ui.collectAsStateWithLifecycle()
+            val sel by vm.selection.collectAsStateWithLifecycle()
+            val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                vm.setPermissionMessage(if (granted) null else "Microphone permission is required to start a session.")
+            }
+            val hasMic = {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+            MaterialTheme(colorScheme = scheme) {
+                Scaffold { padding ->
+                    Phase0Screen(
+                        ui = ui,
+                        selection = sel,
+                        actions = Phase0Actions(
+                            onSelectInput = vm::selectInput,
+                            onSelectOutput = vm::selectOutput,
+                            onSelectPreset = vm::selectPreset,
+                            onModeChange = vm::selectMode,
+                            onStart = { if (hasMic()) vm.start() else permission.launch(Manifest.permission.RECORD_AUDIO) },
+                            onStop = vm::stop,
+                            onToggle = { if (hasMic()) vm.toggle() else permission.launch(Manifest.permission.RECORD_AUDIO) },
+                            onPlay = vm::play,
+                        ),
+                        modifier = Modifier.fillMaxSize().padding(padding),
+                    )
+                }
+            }
+        }
+    }
+
+    // Phase 0 has no foreground service, so Android would feed a backgrounded app silence and the
+    // take would be saved as COMPLETED (NFR-03). End the session instead; rotation is not leaving.
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) vm.stop()
+    }
+
+    // FR-15: keep the screen on only while a session is running and this UI is visible.
+    private fun keepScreenOnWhileSessionRuns() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.controller.ui.collect {
+                    if (it.state in busyStates) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+            }
+        }
+    }
+}
