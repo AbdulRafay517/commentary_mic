@@ -6,6 +6,8 @@ All notable changes to Commentary Mic are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-18
+
 ### Changed
 
 - The bottom navigation is now a floating glass pill that pages scroll beneath, and its selected capsule follows your finger.
@@ -29,5 +31,6 @@ First release.
 - Onboarding, settings (devices, mode, quality, theme) and a diagnostics screen with a shareable session report.
 - Fully offline: the app does not request the `INTERNET` permission.
 
-[Unreleased]: https://github.com/AbdulRafay517/commentary_mic/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/AbdulRafay517/commentary_mic/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/AbdulRafay517/commentary_mic/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/AbdulRafay517/commentary_mic/releases/tag/v1.0.0
