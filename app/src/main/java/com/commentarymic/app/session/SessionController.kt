@@ -45,11 +45,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "SessionController"
 private const val POLL_MS = 100L
+private const val RECORDER_JOIN_MS = 10_000L
 private const val STORAGE_CHECK_TICKS = 10  // once a second
 
 sealed interface RouteCheck {
@@ -113,6 +115,13 @@ private class Recording(val take: PendingTake, val recorder: AacRecorder) {
     @Volatile var result: EncodeResult? = null
     @Volatile var error: Throwable? = null
     lateinit var thread: Thread
+
+    /** False if the recorder is still running after [ms]; it is interrupted so it can't outlive the session. */
+    fun joinWithin(ms: Long): Boolean {
+        thread.join(ms)
+        if (thread.isAlive) thread.interrupt()
+        return !thread.isAlive
+    }
 }
 
 class SessionController(
@@ -215,23 +224,26 @@ class SessionController(
 
         if (!canStartRecording(freeSpace(store.dir))) return failSetup("Not enough free storage to record (need 50 MB)")
 
+        // The take's row is written before the engine starts: the DB write then can't sit between the
+        // first captured audio and the recorder thread that drains the 2 s ring.
+        val take = store.begin(System.currentTimeMillis(), request.bitrate)
         NativeEngine.nativeSetGainDb(processing.gainDb)
         val preset = inputPresetFor(processing, unprocessedSupported())
         val code = NativeEngine.nativeStart(input.id, output.id, preset.oboe, needsSession(processing))
-        if (code != 0) return failSetup("Could not open the selected audio devices (Oboe error $code)")
+        if (code != 0) return failSetup("Could not open the selected audio devices (Oboe error $code)", take)
 
         val stats = readStats()
         val route = verifyRoute(input.id, output.id, stats.actualInputId, stats.actualOutputId)
         _ui.update { it.copy(route = route, stats = stats) }
         if (route is RouteCheck.Mismatch) {
             NativeEngine.nativeStop()
-            return failSetup("Android routed to a different device than selected")
+            return failSetup("Android routed to a different device than selected", take)
         }
 
         effects = InputEffects.attach(NativeEngine.nativeInputSessionId(), processing).also {
             appliedEffects = it.applied.mapTo(sortedSetOf()) { e -> e.name }
         }
-        recording = startRecording(request.bitrate)
+        recording = startRecording(take, request.bitrate)
         dispatch(SessionEvent.StreamsReady)
         activeSince = SystemClock.elapsedRealtime()
         startupMs = activeSince - startRequestedAt
@@ -248,15 +260,15 @@ class SessionController(
     private fun unprocessedSupported(): Boolean =
         audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
 
-    private suspend fun failSetup(message: String) {
+    private suspend fun failSetup(message: String, take: PendingTake? = null) {
+        take?.let { store.discard(it) }
         val final = reduce(_ui.value.state, SessionEvent.SetupFailed)
         persistSession(final, null, finalizeMs = null)
         _ui.update { it.copy(state = final, message = message) }
     }
 
-    // The RECORDING row goes in before any audio is encoded, so a crash from here on is recoverable.
-    private suspend fun startRecording(bitrate: Int): Recording {
-        val take = store.begin(System.currentTimeMillis(), bitrate)
+    // The RECORDING row (see doStart) is in before any audio is encoded, so a crash from here on is recoverable.
+    private fun startRecording(take: PendingTake, bitrate: Int): Recording {
         val rec = Recording(take, AacRecorder(take.file, 48_000, requestedBitRate = bitrate, sidecar = take.sidecar))
         rec.thread = Thread({ recordOn(rec) }, "cm-recorder").apply { start() }
         return rec
@@ -351,7 +363,7 @@ class SessionController(
 
         val rec = recording
         rec?.stop?.set(true)
-        rec?.thread?.join()
+        if (rec != null && !rec.joinWithin(RECORDER_JOIN_MS)) rec.error = rec.error ?: IOException("Recorder did not stop in time")
         val frames = rec?.result?.framesEncoded ?: 0L
         val error = rec?.error
         val integrity = TakeIntegrity(finalStats.recordOverflowFrames, finalStats.inputXRuns, passedInputLost, silenced)

@@ -54,6 +54,8 @@ data class EngineStats(
     val outputOpen: Boolean,
     val recordRingPeakFrames: Long,
     val inputPeak: Float,
+    val inputBurstFrames: Int,
+    val outputBurstFrames: Int,
 ) {
     val estimatedLatencyMs: Double?
         get() {
@@ -64,7 +66,7 @@ data class EngineStats(
         }
 
     companion object {
-        const val SIZE = 16
+        const val SIZE = 18
 
         fun from(a: LongArray): EngineStats {
             fun micros(v: Long): Double? = if (v < 0) null else v / 1000.0
@@ -88,6 +90,8 @@ data class EngineStats(
                 outputOpen = flags and 4L != 0L,
                 recordRingPeakFrames = a[14],
                 inputPeak = a[15] / 1000f,
+                inputBurstFrames = a[16].toInt(),
+                outputBurstFrames = a[17].toInt(),
             )
         }
     }

@@ -20,8 +20,10 @@ class ProcessingTest {
     @Test fun anyEffectNeedsSession() = assertTrue(needsSession(ProcessingConfig(echoCancellation = true)))
 
     @Test fun statsDecodeNewFields() {
-        val s = EngineStats.from(LongArray(EngineStats.SIZE).also { it[14] = 4800; it[15] = 500 })
+        val s = EngineStats.from(LongArray(EngineStats.SIZE).also { it[14] = 4800; it[15] = 500; it[16] = 1104; it[17] = 192 })
         assertEquals(4800L, s.recordRingPeakFrames)
         assertEquals(0.5f, s.inputPeak, 1e-6f)
+        assertEquals(1104, s.inputBurstFrames)
+        assertEquals(192, s.outputBurstFrames)
     }
 }

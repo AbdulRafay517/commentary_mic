@@ -192,7 +192,7 @@ class AacRecorder(
         sidecarOut = null
     }
 
-    /** Header + raw frame in one gathering write: a kill between two writes would leave an unparseable tail. */
+    /** Header + raw frame in one gathering write, so they land adjacent; not atomic, so a kill mid-write can still leave a torn last frame; recovery keeps only what the extractor can parse. */
     private fun appendAdts(buffer: ByteBuffer, size: Int) {
         val out = sidecarOut ?: return
         out.channel.write(arrayOf(ByteBuffer.wrap(adtsHeader(size, sampleRate, channelCount)), buffer.duplicate()))

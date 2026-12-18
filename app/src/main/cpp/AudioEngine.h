@@ -15,7 +15,7 @@
 // captured PCM into a playback ring and a recording ring; losing the output never stops capture.
 class AudioEngine {
  public:
-    static constexpr int kStatsSize = 16;
+    static constexpr int kStatsSize = 18;
     static constexpr int32_t kSampleRate = 48000;
     static constexpr int32_t kRecordRingFrames = 2 * kSampleRate;
 
@@ -36,6 +36,7 @@ class AudioEngine {
 
     oboe::DataCallbackResult onInput(const float* data, int32_t frames);
     oboe::DataCallbackResult onOutput(float* data, int32_t frames);
+    void fanOut(const float* data, int32_t frames);  // input callback only
     void closeAllLocked();
     void resetCountersLocked();
 
@@ -52,6 +53,8 @@ class AudioEngine {
     int32_t actualInputId_ = 0;
     int32_t actualOutputId_ = 0;
     int32_t sampleRate_ = 0;
+    int32_t inputBurst_ = 0;
+    int32_t outputBurst_ = 0;
     int64_t lastInputXRuns_ = 0;
     int64_t lastOutputXRuns_ = 0;
 
