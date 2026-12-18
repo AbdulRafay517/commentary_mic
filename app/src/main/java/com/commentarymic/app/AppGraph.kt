@@ -8,6 +8,7 @@ import com.commentarymic.app.data.settings.settingsRepository
 import com.commentarymic.app.platform.safExporter
 import com.commentarymic.app.recording.RecordingStore
 import com.commentarymic.app.session.SessionController
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,5 +25,6 @@ class AppGraph(app: Application) {
             settings.settings.first().folderUri?.let { safExporter(app, it.toUri()) }
         }
     }
-    val controller by lazy { SessionController(app, appScope, db.sessions(), store) }
+    val recovery = CompletableDeferred<Unit>()
+    val controller by lazy { SessionController(app, appScope, db.sessions(), store) { recovery.await() } }
 }

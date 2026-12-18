@@ -110,6 +110,7 @@ class SessionController(
     private val scope: CoroutineScope,
     private val sessions: SessionDao,
     private val store: RecordingStore,
+    private val recoveryDone: suspend () -> Unit = {},
 ) {
     // Every mutation runs on this one thread, so start/stop/poll never interleave.
     private val confined = Dispatchers.Default.limitedParallelism(1)
@@ -133,6 +134,11 @@ class SessionController(
         scope.launch(confined) { doStart(request) }
     }
 
+    /** One-off notices, such as the launch recovery result; shown until the next session replaces them. */
+    fun showMessage(message: String) {
+        scope.launch(confined) { _ui.update { it.copy(message = message) } }
+    }
+
     fun stop() {
         scope.launch(confined) { if (dispatch(SessionEvent.StopRequested)) finishSession() }
     }
@@ -152,6 +158,8 @@ class SessionController(
     }
 
     private suspend fun doStart(request: SessionRequest) {
+        // A take recovered at launch must not race a new one for the library; recovery takes milliseconds.
+        recoveryDone()
         if (!dispatch(SessionEvent.StartRequested)) return
         val (input, output, processing) = request
         appliedEffects = emptySet()
