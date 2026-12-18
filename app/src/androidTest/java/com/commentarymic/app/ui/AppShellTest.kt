@@ -30,8 +30,8 @@ class AppShellTest {
         AppShell(
             settings = AppSettings(onboardingDone = done),
             onboarding = { Box(Modifier.testTag("onboarding")) },
-            live = { Box(Modifier.testTag("live")) },
-            recordings = { Box(Modifier.testTag("recordings")) },
+            live = { Text("Live screen", Modifier.testTag("live")) },
+            recordings = { Text("Recordings screen", Modifier.testTag("recordings")) },
             settingsScreen = { openDiagnostics ->
                 Button(onClick = openDiagnostics, modifier = Modifier.testTag("settings")) { Text("Open diagnostics") }
             },

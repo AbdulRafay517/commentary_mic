@@ -95,6 +95,9 @@ class AccessibilityTest {
         for (node in clickables()) {
             val semantics = node.fetchSemanticsNode()
             val bounds = semantics.touchBoundsInRoot
+            // Rows below the fold of a lazy list are composed but clipped to nothing by the viewport; they are
+            // the same composables as the visible rows checked here.
+            if (bounds.isEmpty) continue
             assertTrue("small target ${bounds.width}x${bounds.height}px: ${semantics.config}", bounds.width >= min && bounds.height >= min)
         }
     }

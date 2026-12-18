@@ -7,6 +7,7 @@ import android.os.VibrationEffect
 import android.os.VibrationEffect.Composition
 import android.os.Vibrator
 import android.os.VibratorManager
+import java.util.concurrent.Executors
 
 /** Support check and composition both name the primitives as literal constants, so lint can verify each one. */
 private class Pattern(
@@ -49,18 +50,25 @@ private val patterns = mapOf(
 private const val ONE_SHOT_MS = 200L
 private const val MAX_AMPLITUDE = 255
 
-/** Fire and forget: the system vibrator service plays it, so session start/stop never waits (HLD §8.2). */
+/**
+ * Fire and forget (HLD §8.2): the binder call into the vibrator service can take several ms, so it runs on
+ * a dedicated thread and session start/stop never waits for it.
+ */
 class HapticManager(context: Context) {
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "cm-haptics").apply { isDaemon = true } }
+        .apply { execute {} }  // start the thread now, not on the first haptic
     private val manager = context.getSystemService(VibratorManager::class.java)
     private val vibrator = manager.defaultVibrator
     private val touch = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_TOUCH).build()
     private val notification = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_NOTIFICATION).build()
     private val effects: Map<HapticEvent, VibrationEffect> = patterns.mapValues { (_, p) -> effectFor(p) }
+    private val present = vibrator.hasVibrator()  // a binder call: ask once
 
     fun play(e: HapticEvent) {
-        if (!vibrator.hasVibrator()) return
+        if (!present) return
         val effect = effects[e] ?: return
-        manager.vibrate(CombinedVibration.createParallel(effect), if (isUserAction(e)) touch else notification)
+        val attrs = if (isUserAction(e)) touch else notification
+        worker.execute { manager.vibrate(CombinedVibration.createParallel(effect), attrs) }
     }
 
     private fun isUserAction(e: HapticEvent) =

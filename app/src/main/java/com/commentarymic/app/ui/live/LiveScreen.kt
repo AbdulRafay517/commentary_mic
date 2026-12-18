@@ -102,7 +102,7 @@ fun LiveScreen(state: LiveState, actions: LiveActions, modifier: Modifier = Modi
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ModeSelector(state.mode, actions.onModeChange, unlocked)
-        TalkSwitch(ui.state, state.mode, ready = state.input != null && state.output != null, actions = actions)
+        TalkSwitch(ui, state.mode, ready = state.input != null && state.output != null, actions = actions)
         Meter(ui)
         StatusCard(ui)
     }
@@ -169,7 +169,8 @@ private fun ModeSelector(mode: InteractionMode, onChange: (InteractionMode) -> U
 
 // The one loud element: a broadcast-style talk key that reads as "on air" across a room.
 @Composable
-private fun TalkSwitch(state: SessionState, mode: InteractionMode, ready: Boolean, actions: LiveActions) {
+private fun TalkSwitch(ui: SessionUi, mode: InteractionMode, ready: Boolean, actions: LiveActions) {
+    val state = ui.state
     val isLive = state in live
     val colors = MaterialTheme.colorScheme
     val (start, stop, toggle) = talkHandlers(canAct = ready || isLive, actions)
@@ -197,7 +198,7 @@ private fun TalkSwitch(state: SessionState, mode: InteractionMode, ready: Boolea
                 color = if (isLive) colors.onErrorContainer else colors.onPrimaryContainer,
             )
         }
-        Text(stateLabel(state), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(stateLabel(state, saved = ui.lastRecordingId != null), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
     }
 }
 
@@ -283,7 +284,7 @@ private fun StatusRow(label: String, value: String) {
     }
 }
 
-private fun stateLabel(state: SessionState): String = when (state) {
+private fun stateLabel(state: SessionState, saved: Boolean): String = when (state) {
     SessionState.IDLE -> "Ready"
     SessionState.PREPARING -> "Opening devices…"
     SessionState.ACTIVE -> "Live"
@@ -291,7 +292,7 @@ private fun stateLabel(state: SessionState): String = when (state) {
     SessionState.INPUT_LOST -> "Microphone disconnected"
     SessionState.STOPPING -> "Stopping…"
     SessionState.FINALIZING -> "Saving recording…"
-    SessionState.COMPLETED -> "Saved"
+    SessionState.COMPLETED -> if (saved) "Saved" else "Ready"  // a route test ends COMPLETED with nothing kept
     SessionState.FAILED -> "Not saved"
 }
 

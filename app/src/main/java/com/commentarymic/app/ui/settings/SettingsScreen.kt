@@ -1,6 +1,7 @@
 package com.commentarymic.app.ui.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.commentarymic.app.audio.Effect
 import com.commentarymic.app.data.settings.AppSettings
@@ -118,12 +120,16 @@ private fun Section(title: String) {
     )
 }
 
+// The whole row is the toggle, so screen readers announce the switch with its title (NFR-07).
 @Composable
 private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
-        trailingContent = { Switch(checked, onChange, enabled = enabled, modifier = Modifier.testTag(tag)) },
+        trailingContent = { Switch(checked, onCheckedChange = null, enabled = enabled) },
+        modifier = Modifier
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .testTag(tag),
     )
 }
 

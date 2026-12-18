@@ -2,6 +2,7 @@ package com.commentarymic.app.ui.live
 
 import android.app.Application
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -42,10 +43,14 @@ private data class Picks(
 
 /**
  * A saved device that is not connected stays unselected ("Not connected") instead of silently
- * falling back to another one (FR-11); with nothing saved, the first available device stands in.
+ * falling back to another one (FR-11). With nothing saved, the built-in speaker is the output default
+ * (Android lists the earpiece first); otherwise the first available device stands in.
  */
-fun pickDevice(saved: AudioDeviceOption?, savedKeyExists: Boolean, options: List<AudioDeviceOption>): AudioDeviceOption? =
-    saved ?: if (savedKeyExists) null else options.firstOrNull()
+fun pickDevice(saved: AudioDeviceOption?, savedKeyExists: Boolean, options: List<AudioDeviceOption>): AudioDeviceOption? = when {
+    saved != null -> saved
+    savedKeyExists -> null
+    else -> options.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: options.firstOrNull()
+}
 
 class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager

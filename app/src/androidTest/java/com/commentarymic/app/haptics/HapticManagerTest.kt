@@ -13,6 +13,9 @@ class HapticManagerTest {
 
     // HLD §8.2: haptics must never hold up session start/stop, so play() only hands off to the system.
     @Test fun everyEventReturnsFastAndNeverThrows() {
+        // One warm-up call: first-call class loading in a debug build is a one-time cost, not the per-event one.
+        manager.play(HapticEvent.TOGGLE_DEACTIVATED)
+        Thread.sleep(300)
         for (event in HapticEvent.entries) {
             val start = SystemClock.elapsedRealtimeNanos()
             manager.play(event)

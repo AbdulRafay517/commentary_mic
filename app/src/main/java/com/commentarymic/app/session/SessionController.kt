@@ -372,6 +372,11 @@ class SessionController(
         }
         val final = reduce(_ui.value.state, event)
         _ui.update { it.copy(stats = finalStats) }
+        // An onboarding route test is not a session: no history row, no "last recording".
+        if (testSession) {
+            _ui.update { it.copy(state = final, message = "Route test finished — nothing was saved", lastRecordingId = null, lastStatus = null) }
+            return
+        }
         persistSession(final, saved?.id, finalizeMs = SystemClock.elapsedRealtime() - stopAt)
         // Publish the end state last and in one update: observers of COMPLETED/FAILED always
         // find its recording, status and session row already in place.

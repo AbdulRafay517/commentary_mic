@@ -69,3 +69,21 @@ Call-style input delivers much larger callbacks than the output (about 23 ms aga
 - **Recording status:** input xruns make a take INCOMPLETE, the same as ring overflow.
 - **Mid-session reroute:** if Android moves a stream to a device other than the selected one, that side is treated as lost (no fallback route).
 - **Record ring:** the 2 s ring had zero overflow over 30 min. Its peak fill level was not logged; add that metric in Phase 1 before resizing.
+
+## MVP device results (Pixel 6, Android 17, 2026-12-18)
+
+- **Instrumented suite:** 76/76 pass, covering engine, store, recovery, database, sessions, interruptions, timing, background service, UI, accessibility and haptics.
+- **NFR-05 startup** (StartRequested → ACTIVE, 10 default-route sessions): `[107, 110, 110, 111, 112, 113, 115, 115, 118, 350]` ms. The median is 113 ms against a 250 ms target, **met**. The 350 ms run was the first, cold start.
+- **NFR-06 finalize** (StopRequested → terminal): `[382, 387, 396, 400, 405, 409, 409, 416, 417, 426]` ms. The median is 409 ms against a 2 s target, **met**.
+- **Processing effects available:** noise suppression and echo cancellation (both applied). Auto gain is not available on this device.
+- **Walkthrough driven by hand:**
+  - Onboarding, including a real SAF folder grant (Documents) and the 3 s route test.
+  - A toggle session sent to the background: the status-bar Live Update chip showed, with the notification "On air · mm:ss", the route and a Stop action.
+  - Stop from the shade ended the session and removed the notification.
+  - The take (1:11, 1.6 MB) was exported to `/sdcard/Documents/cm-20261218-181415.m4a`, the app-storage copy was removed, and it played back from the folder copy.
+- **Estimated latency** for built-in mic → built-in speaker: 12.6 ms.
+- **Found and fixed on the device:**
+  - The output defaulted to the earpiece, because Android lists it first; it now prefers the built-in speaker.
+  - After a route test the Live screen said "Saved", and the test counted in the pair history.
+  - Settings switches had no accessibility label.
+  - The first haptic blocked its caller for 7–9 ms on a binder call.
