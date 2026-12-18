@@ -38,16 +38,13 @@ import com.commentarymic.app.audio.InputPreset
 import com.commentarymic.app.audio.deviceChanges
 import com.commentarymic.app.audio.listDevices
 import com.commentarymic.app.recording.probeM4a
-import com.commentarymic.app.session.SessionController
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.ui.InteractionMode
 import com.commentarymic.app.ui.Phase0Actions
 import com.commentarymic.app.ui.Phase0Screen
 import com.commentarymic.app.ui.RecordingItem
 import com.commentarymic.app.ui.Selection
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,9 +60,7 @@ private val busyStates = setOf(
 
 class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    // Not viewModelScope: the stop issued from onCleared must still close the mic and finalize the file.
-    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val controller = SessionController(app, sessionScope)
+    val controller = app.graph.controller
     private val _selection = MutableStateFlow(Selection())
     val selection: StateFlow<Selection> = _selection.asStateFlow()
     private var player: MediaPlayer? = null
@@ -140,10 +135,8 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
         player = null
     }
 
-    override fun onCleared() {
-        stopPlayback()
-        controller.stop()
-    }
+    // The session lives in AppGraph and outlives this view model; only playback is ours to stop.
+    override fun onCleared() = stopPlayback()
 }
 
 class MainActivity : ComponentActivity() {
