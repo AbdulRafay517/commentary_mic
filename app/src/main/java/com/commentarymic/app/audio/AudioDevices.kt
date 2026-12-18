@@ -10,7 +10,14 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
-data class AudioDeviceOption(val id: Int, val type: Int, val label: String, val isInput: Boolean)
+data class AudioDeviceOption(
+    val id: Int,
+    val type: Int,
+    val label: String,
+    val isInput: Boolean,
+    val productName: String = "",
+    val address: String = "",
+)
 
 private val typeNames = mapOf(
     AudioDeviceInfo.TYPE_BUILTIN_MIC to "Built-in mic",
@@ -65,7 +72,7 @@ fun listDevices(audioManager: AudioManager, inputs: Boolean): List<AudioDeviceOp
     val supported = if (inputs) ::isSupportedInputType else ::isSupportedOutputType
     val options = audioManager.getDevices(flag)
         .filter { supported(it.type) }
-        .map { AudioDeviceOption(it.id, it.type, baseLabel(it), inputs) }
+        .map { AudioDeviceOption(it.id, it.type, baseLabel(it), inputs, it.productName?.toString().orEmpty(), it.address.orEmpty()) }
     val counts = options.groupingBy { it.label }.eachCount()
     return options.map { if (counts.getValue(it.label) > 1) it.copy(label = "${it.label} #${it.id}") else it }
 }

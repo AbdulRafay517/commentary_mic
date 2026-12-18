@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.commentarymic.app.audio.AudioDeviceOption
+import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.session.SessionUi
 import org.junit.Assert.assertEquals

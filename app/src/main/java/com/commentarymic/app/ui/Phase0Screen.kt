@@ -48,13 +48,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.commentarymic.app.audio.AudioDeviceOption
 import com.commentarymic.app.audio.InputPreset
+import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.session.RouteCheck
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.session.SessionUi
 import java.io.File
 import java.util.Locale
 
-enum class InteractionMode { HOLD, TOGGLE }
 
 data class RecordingItem(val file: File, val durationMs: Long?) // null = invalid/unreadable
 

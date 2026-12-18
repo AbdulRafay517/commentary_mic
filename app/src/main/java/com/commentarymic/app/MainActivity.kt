@@ -37,9 +37,12 @@ import com.commentarymic.app.audio.AudioDeviceOption
 import com.commentarymic.app.audio.InputPreset
 import com.commentarymic.app.audio.deviceChanges
 import com.commentarymic.app.audio.listDevices
+import com.commentarymic.app.data.settings.AppSettings
+import com.commentarymic.app.data.settings.key
+import com.commentarymic.app.data.settings.matchDevice
 import com.commentarymic.app.recording.probeM4a
 import com.commentarymic.app.session.SessionState
-import com.commentarymic.app.ui.InteractionMode
+import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.ui.Phase0Actions
 import com.commentarymic.app.ui.Phase0Screen
 import com.commentarymic.app.ui.RecordingItem
@@ -61,6 +64,8 @@ private val busyStates = setOf(
 class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val controller = app.graph.controller
+    private val settings = app.graph.settings
+    private var saved = AppSettings()
     private val _selection = MutableStateFlow(Selection())
     val selection: StateFlow<Selection> = _selection.asStateFlow()
     private var player: MediaPlayer? = null
@@ -70,22 +75,33 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
         refreshRecordings()
         viewModelScope.launch { deviceChanges(audioManager).collect { refreshDevices() } }
         viewModelScope.launch {
+            settings.settings.collect {
+                saved = it
+                _selection.update { s -> s.copy(mode = it.interactionMode) }
+                refreshDevices()
+            }
+        }
+        viewModelScope.launch {
             controller.ui.collect {
                 if (it.state == SessionState.COMPLETED || it.state == SessionState.FAILED) refreshRecordings()
             }
         }
     }
 
-    // Selections stay in memory only in Phase 0; a removed device falls back to the first available one.
+    // The saved device is matched by what it is, not its runtime id; if it is absent, the first one stands in.
     private fun refreshDevices() = _selection.update { s ->
         val inputs = listDevices(audioManager, inputs = true)
         val outputs = listDevices(audioManager, inputs = false)
         s.copy(
             inputs = inputs,
             outputs = outputs,
-            input = inputs.firstOrNull { it.id == s.input?.id } ?: inputs.firstOrNull(),
-            output = outputs.firstOrNull { it.id == s.output?.id } ?: outputs.firstOrNull(),
+            input = matchDevice(saved.preferredInput, inputs) ?: inputs.firstOrNull(),
+            output = matchDevice(saved.preferredOutput, outputs) ?: outputs.firstOrNull(),
         )
+    }
+
+    private fun persist(transform: (AppSettings) -> AppSettings) {
+        viewModelScope.launch { settings.update(transform) }
     }
 
     private fun refreshRecordings() {
@@ -98,14 +114,26 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectInput(d: AudioDeviceOption) = _selection.update { it.copy(input = d) }
-    fun selectOutput(d: AudioDeviceOption) = _selection.update { it.copy(output = d) }
+    fun selectInput(d: AudioDeviceOption) {
+        _selection.update { it.copy(input = d) }
+        persist { it.copy(preferredInput = d.key()) }
+    }
+
+    fun selectOutput(d: AudioDeviceOption) {
+        _selection.update { it.copy(output = d) }
+        persist { it.copy(preferredOutput = d.key()) }
+    }
+
     fun selectPreset(p: InputPreset) = _selection.update { it.copy(preset = p) }
-    fun selectMode(m: InteractionMode) = _selection.update { it.copy(mode = m) }
+    fun selectMode(m: InteractionMode) {
+        _selection.update { it.copy(mode = m) }
+        persist { it.copy(interactionMode = m) }
+    }
+
     fun setPermissionMessage(message: String?) = _selection.update { it.copy(permissionMessage = message) }
 
-    fun start() = withSelection(controller::start)
-    fun toggle() = withSelection(controller::toggle)
+    fun start() = withSelection { i, o, p -> controller.start(i, o, p, saved.processing) }
+    fun toggle() = withSelection { i, o, p -> controller.toggle(i, o, p, saved.processing) }
 
     private fun withSelection(go: (AudioDeviceOption, AudioDeviceOption, InputPreset) -> Unit) {
         val s = _selection.value
