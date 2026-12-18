@@ -40,6 +40,7 @@ import com.commentarymic.app.data.settings.AppSettings
 import com.commentarymic.app.data.settings.key
 import com.commentarymic.app.data.settings.matchDevice
 import com.commentarymic.app.recording.probeM4a
+import com.commentarymic.app.service.SessionService
 import com.commentarymic.app.session.SessionRequest
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.session.InteractionMode
@@ -132,7 +133,12 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
     fun setPermissionMessage(message: String?) = _selection.update { it.copy(permissionMessage = message) }
 
     fun start() = withRequest(controller::start)
-    fun toggle() = withRequest(controller::toggle)
+    // A toggle session may outlive the screen, so it runs under the microphone foreground service,
+    // which Android only lets the app start while it is visible: that is now, on this tap.
+    fun toggle() = withRequest {
+        SessionService.start(getApplication())
+        controller.toggle(it)
+    }
 
     private fun withRequest(go: (SessionRequest) -> Unit) {
         val s = _selection.value
@@ -206,11 +212,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Phase 0 has no foreground service, so Android would feed a backgrounded app silence and the
-    // take would be saved as COMPLETED (NFR-03). End the session instead; rotation is not leaving.
+    // A hold session needs a finger on the screen and has no foreground service: leaving ends it,
+    // or Android would feed it silence and the take would pass as COMPLETED (NFR-03).
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) vm.stop()
+        if (!isChangingConfigurations && vm.controller.ui.value.mode == InteractionMode.HOLD) vm.stop()
     }
 
     // FR-15: keep the screen on only while a session is running and this UI is visible.
