@@ -6,3 +6,5 @@ local.properties
 .idea/
 *:Zone.Identifier
 .kotlin/
+keystore.properties
+*.jks

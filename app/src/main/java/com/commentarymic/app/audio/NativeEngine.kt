@@ -8,7 +8,13 @@ object NativeEngine {
     external fun nativeOboeVersion(): String
 
     /** 0 = OK, otherwise a negative oboe::Result. Device id 0 means the system default. */
-    external fun nativeStart(inputDeviceId: Int, outputDeviceId: Int, inputPreset: Int): Int
+    external fun nativeStart(inputDeviceId: Int, outputDeviceId: Int, inputPreset: Int, allocateSession: Boolean): Int
+
+    /** Software gain, clamped natively to [-12, +24] dB. Lock-free; safe while running. */
+    external fun nativeSetGainDb(db: Float)
+
+    /** The input stream's audio session id for android.media.audiofx, or 0 when none was allocated. */
+    external fun nativeInputSessionId(): Int
 
     external fun nativeStop()
 
@@ -46,6 +52,8 @@ data class EngineStats(
     val inputLost: Boolean,
     val outputLost: Boolean,
     val outputOpen: Boolean,
+    val recordRingPeakFrames: Long,
+    val inputPeak: Float,
 ) {
     val estimatedLatencyMs: Double?
         get() {
@@ -56,7 +64,7 @@ data class EngineStats(
         }
 
     companion object {
-        const val SIZE = 14
+        const val SIZE = 16
 
         fun from(a: LongArray): EngineStats {
             fun micros(v: Long): Double? = if (v < 0) null else v / 1000.0
@@ -78,6 +86,8 @@ data class EngineStats(
                 inputLost = flags and 1L != 0L,
                 outputLost = flags and 2L != 0L,
                 outputOpen = flags and 4L != 0L,
+                recordRingPeakFrames = a[14],
+                inputPeak = a[15] / 1000f,
             )
         }
     }

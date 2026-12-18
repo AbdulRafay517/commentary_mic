@@ -19,8 +19,16 @@ Java_com_commentarymic_app_audio_NativeEngine_nativeOboeVersion(JNIEnv* env, job
 
 JNIEXPORT jint JNICALL
 Java_com_commentarymic_app_audio_NativeEngine_nativeStart(JNIEnv*, jobject, jint inputId, jint outputId,
-                                                         jint preset) {
-    return static_cast<jint>(engine.start(inputId, outputId, preset));
+                                                         jint preset, jboolean allocateSession) {
+    return static_cast<jint>(engine.start(inputId, outputId, preset, allocateSession == JNI_TRUE));
+}
+
+JNIEXPORT void JNICALL
+Java_com_commentarymic_app_audio_NativeEngine_nativeSetGainDb(JNIEnv*, jobject, jfloat db) { engine.setGainDb(db); }
+
+JNIEXPORT jint JNICALL
+Java_com_commentarymic_app_audio_NativeEngine_nativeInputSessionId(JNIEnv*, jobject) {
+    return engine.inputSessionId();
 }
 
 JNIEXPORT void JNICALL

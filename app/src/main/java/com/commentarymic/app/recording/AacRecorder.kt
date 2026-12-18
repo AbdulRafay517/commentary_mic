@@ -7,6 +7,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.io.IOException
 
 private const val MIME_AAC = MediaFormat.MIMETYPE_AUDIO_AAC
@@ -20,18 +22,22 @@ data class EncodeResult(val framesEncoded: Long, val durationUs: Long, val bitRa
 
 data class ProbeResult(val durationUs: Long, val sampleRate: Int, val channels: Int, val mime: String)
 
-enum class RecordingStatus { COMPLETED, INCOMPLETE, FAILED }
+enum class RecordingStatus { PREPARING, RECORDING, COMPLETED, INCOMPLETE, FAILED }
 
-fun recordingStatus(
-    framesEncoded: Long,
-    overflowFrames: Long,
-    inputXRuns: Long,
-    inputLost: Boolean,
-    error: Throwable?,
-): RecordingStatus =
+/** Anything that dropped, silenced or cut audio. A take with any of these is never COMPLETED (NFR-03). */
+data class TakeIntegrity(
+    val overflowFrames: Long = 0,
+    val inputXRuns: Long = 0,
+    val inputLost: Boolean = false,
+    val silenced: Boolean = false,
+) {
+    val damaged: Boolean get() = overflowFrames > 0 || inputXRuns > 0 || inputLost || silenced
+}
+
+fun recordingStatus(framesEncoded: Long, integrity: TakeIntegrity, error: Throwable?): RecordingStatus =
     when {
         error != null || framesEncoded < MIN_RECORDING_FRAMES -> RecordingStatus.FAILED
-        overflowFrames > 0 || inputXRuns > 0 || inputLost -> RecordingStatus.INCOMPLETE
+        integrity.damaged -> RecordingStatus.INCOMPLETE
         else -> RecordingStatus.COMPLETED
     }
 
@@ -66,6 +72,7 @@ class AacRecorder(
     private val sampleRate: Int,
     private val channelCount: Int = 1,
     requestedBitRate: Int = 192_000,
+    private val sidecar: File? = null,
 ) {
     private val encoderInfo: MediaCodecInfo? = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
         .firstOrNull { info -> info.isEncoder && info.supportedTypes.any { it.equals(MIME_AAC, ignoreCase = true) } }
@@ -81,6 +88,7 @@ class AacRecorder(
     private var muxerStarted = false
     private var framesQueued = 0L
     private var released = false
+    private var sidecarOut: FileOutputStream? = null
 
     private val bytesPerFrame = 2 * channelCount
 
@@ -98,6 +106,7 @@ class AacRecorder(
         }
         try {
             muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            sidecarOut = sidecar?.let { FileOutputStream(it) }
         } catch (e: IOException) {
             abort()
             throw e
@@ -123,6 +132,7 @@ class AacRecorder(
     fun finish(): EncodeResult {
         if (framesQueued == 0L) {
             release()
+            deleteSidecar()
             deleteFile()
             return EncodeResult(0, 0, actualBitRate)
         }
@@ -142,6 +152,7 @@ class AacRecorder(
             throw e
         }
         release()
+        deleteSidecar()  // the MP4 is final, so the crash-recovery copy has done its job
         return EncodeResult(framesQueued, presentationUs(), actualBitRate)
     }
 
@@ -158,6 +169,7 @@ class AacRecorder(
                 codec.release()
             }
             if (::muxer.isInitialized) muxer.release()
+            closeSidecar()
         }
         deleteFile()
     }
@@ -167,10 +179,31 @@ class AacRecorder(
         codec.stop()
         codec.release()
         muxer.release()
+        closeSidecar()
+    }
+
+    // The sidecar file itself stays: after a crash it is the only playable copy (see Recovery).
+    private fun closeSidecar() {
+        try {
+            sidecarOut?.close()
+        } catch (_: IOException) {
+            // Nothing more can be written; the bytes already written are what recovery gets.
+        }
+        sidecarOut = null
+    }
+
+    /** Header + raw frame in one gathering write: a kill between two writes would leave an unparseable tail. */
+    private fun appendAdts(buffer: ByteBuffer, size: Int) {
+        val out = sidecarOut ?: return
+        out.channel.write(arrayOf(ByteBuffer.wrap(adtsHeader(size, sampleRate, channelCount)), buffer.duplicate()))
     }
 
     private fun deleteFile() {
         if (!file.delete() && file.exists()) throw IOException("Could not delete unfinished recording ${file.name}")
+    }
+
+    private fun deleteSidecar() {
+        if (sidecar != null && !sidecar.delete() && sidecar.exists()) throw IOException("Could not delete ${sidecar.name}")
     }
 
     private fun presentationUs(): Long = framesQueued * 1_000_000L / sampleRate
@@ -192,7 +225,10 @@ class AacRecorder(
                 index >= 0 -> {
                     val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     if (!isConfig && info.size > 0 && muxerStarted) {
-                        muxer.writeSampleData(track, checkNotNull(codec.getOutputBuffer(index)), info)
+                        val buffer = checkNotNull(codec.getOutputBuffer(index))
+                        buffer.position(info.offset).limit(info.offset + info.size)
+                        appendAdts(buffer, info.size)
+                        muxer.writeSampleData(track, buffer, info)
                     }
                     codec.releaseOutputBuffer(index, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return

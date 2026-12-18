@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Signal red: the on-air colour of a broadcast talk key. -->
+    <color name="launcher_background">#C62828</color>
+</resources>

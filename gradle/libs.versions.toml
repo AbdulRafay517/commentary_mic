@@ -8,6 +8,14 @@ lifecycle = "2.11.1"
 junit = "4.13.2"
 androidxTestExt = "1.3.0"
 androidxTest = "1.7.0"
+core = "1.20.0"
+room3 = "3.0.3"
+sqlite = "2.7.1"
+ksp = "2.3.16"
+datastore = "1.3.0"
+coroutines = "1.9.0"
+uiautomator = "2.4.1"
+orgJson = "20261213"
 
 [libraries]
 oboe = { module = "com.google.oboe:oboe", version.ref = "oboe" }
@@ -23,7 +31,18 @@ junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExt" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTest" }
 androidx-test-rules = { module = "androidx.test:rules", version.ref = "androidxTest" }
+core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
+room3-runtime = { module = "androidx.room3:room3-runtime", version.ref = "room3" }
+room3-compiler = { module = "androidx.room3:room3-compiler", version.ref = "room3" }
+room3-testing = { module = "androidx.room3:room3-testing", version.ref = "room3" }
+sqlite-framework = { module = "androidx.sqlite:sqlite-framework", version.ref = "sqlite" }
+datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
+org-json = { module = "org.json:json", version.ref = "orgJson" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+androidx-room3 = { id = "androidx.room3", version.ref = "room3" }

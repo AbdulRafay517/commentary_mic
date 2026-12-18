@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Takes waiting in app storage (RecordingStore dir), shared to other apps through FileProvider. -->
+    <external-files-path name="takes" path="Music/recordings/" />
+    <!-- The diagnostics JSONL report, written on demand. -->
+    <cache-path name="reports" path="." />
+</paths>

@@ -3,6 +3,9 @@
 #include <android/log.h>
 
 #include <algorithm>
+#include <cmath>
+
+#include "Gain.h"
 
 namespace {
 constexpr const char* kTag = "CommentaryMicEngine";
@@ -54,13 +57,29 @@ AudioEngine::AudioEngine()
 
 AudioEngine::~AudioEngine() { stop(); }
 
-oboe::DataCallbackResult AudioEngine::onInput(const float* data, int32_t frames) {
+oboe::DataCallbackResult AudioEngine::onInput(const float* in, int32_t frames) {
+    const float* data = in;
+    const float gain = gain_.load(std::memory_order_relaxed);
+    if (gain != 1.f && frames <= static_cast<int32_t>(gainScratch_.size())) {
+        applyGain(in, gainScratch_.data(), frames, gain);
+        data = gainScratch_.data();
+    }
+    float peak = 0.f;
+    for (int32_t i = 0; i < frames; ++i) peak = std::max(peak, std::fabs(data[i]));
+    const auto peakMilli = static_cast<int32_t>(peak * 1000.f);
+    int32_t prev = inputPeakMilli_.load(std::memory_order_relaxed);
+    while (peakMilli > prev && !inputPeakMilli_.compare_exchange_weak(prev, peakMilli, std::memory_order_relaxed)) {
+    }
     if (outputOpen_.load(std::memory_order_relaxed)) {
         const int32_t queued = playbackRing_->write(data, frames);
         trimmedFrames_.fetch_add(frames - queued, std::memory_order_relaxed);
     }
     const int32_t recorded = recordRing_->write(data, frames);
     recordOverflowFrames_.fetch_add(frames - recorded, std::memory_order_relaxed);
+    const int64_t fill = recordRing_->available();
+    if (fill > recordRingPeakFrames_.load(std::memory_order_relaxed)) {
+        recordRingPeakFrames_.store(fill, std::memory_order_relaxed);  // single writer: this callback
+    }
     inputFrames_.fetch_add(frames, std::memory_order_relaxed);
     return oboe::DataCallbackResult::Continue;
 }
@@ -71,7 +90,8 @@ oboe::DataCallbackResult AudioEngine::onOutput(float* data, int32_t frames) {
     return oboe::DataCallbackResult::Continue;
 }
 
-oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, int32_t inputPreset) {
+oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, int32_t inputPreset,
+                                bool allocateSession) {
     std::lock_guard<std::mutex> lock(lifecycleMutex_);
     closeAllLocked();
     resetCountersLocked();
@@ -88,6 +108,8 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
         ->setSharingMode(oboe::SharingMode::Exclusive)
         ->setDataCallback(inputCallback_)
         ->setErrorCallback(inputCallback_);
+    // An allocated session lets android.media.audiofx attach, but may cost the low-latency path.
+    if (allocateSession) in.setSessionId(oboe::SessionId::Allocate);
     oboe::Result result = in.openStream(input_);
     if (result != oboe::Result::OK) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "open input failed: %s", oboe::convertToText(result));
@@ -97,6 +119,8 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
 
     oboe::AudioStreamBuilder out;
     out.setDirection(oboe::Direction::Output)
+        ->setUsage(oboe::Usage::Media)          // PRD §15: monitoring is media playback of speech
+        ->setContentType(oboe::ContentType::Speech)
         ->setDeviceId(outputDeviceId)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Mono)
@@ -120,6 +144,7 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
     playbackPump_.configure(targets);
     playbackRing_ = std::make_unique<SpscRingBuffer>(targets.max + 8 * std::max(inBurst, outBurst));
     recordRing_ = std::make_unique<SpscRingBuffer>(kRecordRingFrames);
+    gainScratch_.assign(input_->getBufferCapacityInFrames(), 0.f);
     actualInputId_ = input_->getDeviceId();
     actualOutputId_ = output_->getDeviceId();
     sampleRate_ = input_->getSampleRate();
@@ -134,6 +159,15 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
         closeAllLocked();
     }
     return result;
+}
+
+void AudioEngine::setGainDb(float db) { gain_.store(dbToGain(db), std::memory_order_relaxed); }
+
+int32_t AudioEngine::inputSessionId() {
+    std::lock_guard<std::mutex> lock(lifecycleMutex_);
+    if (!input_) return 0;
+    const int32_t id = input_->getSessionId();
+    return id > 0 ? id : 0;
 }
 
 void AudioEngine::stop() {
@@ -193,6 +227,8 @@ void AudioEngine::stats(int64_t* out) {
     out[11] = outLatency;
     out[12] = playbackRing_ ? playbackRing_->available() : 0;
     out[13] = (inputLost ? 1 : 0) | (outputLost_.load(std::memory_order_relaxed) ? 2 : 0) | (outputOpen ? 4 : 0);
+    out[14] = recordRingPeakFrames_.load(std::memory_order_relaxed);
+    out[15] = inputPeakMilli_.exchange(0, std::memory_order_relaxed);
 }
 
 // Output first: stopping input can take ~200 ms, and an output still running against a ring
@@ -218,6 +254,8 @@ void AudioEngine::resetCountersLocked() {
     outputFrames_ = 0;
     trimmedFrames_ = 0;
     recordOverflowFrames_ = 0;
+    recordRingPeakFrames_ = 0;
+    inputPeakMilli_ = 0;
     inputLost_ = false;
     outputLost_ = false;
     lastInputXRuns_ = 0;
