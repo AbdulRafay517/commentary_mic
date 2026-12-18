@@ -81,6 +81,44 @@ class RecordingStoreTest {
         assertFalse(take.file.exists())
     }
 
+    // Some providers throw runtime exceptions from DocumentsContract, not IOException.
+    @Test fun exportRuntimeExceptionKeepsTake() = runTest {
+        val store = store { { _, _ -> throw IllegalStateException("provider bug") } }
+        val take = store.begin(now = 1_000, bitrate = 192_000).also(::fakeTake)
+        val row = store.complete(take, RecordingStatus.COMPLETED, null)
+        assertFalse(row.exported)
+        assertTrue(take.file.exists())
+        assertEquals(RecordingStatus.COMPLETED, checkNotNull(db.recordings().get(take.id)).status)
+    }
+
+    // A kill during a long copy must find the take already COMPLETED, not RECORDING.
+    @Test fun statusIsWrittenBeforeExport() = runTest {
+        var seenDuringExport: RecordingStatus? = null
+        lateinit var id: String
+        val store = store {
+            { file, name ->
+                seenDuringExport = db.recordings().get(id)?.status
+                copyInto(file, name)
+            }
+        }
+        val take = store.begin(now = 1_000, bitrate = 192_000).also(::fakeTake)
+        id = take.id
+        store.complete(take, RecordingStatus.COMPLETED, null)
+        assertEquals(RecordingStatus.COMPLETED, seenDuringExport)
+    }
+
+    @Test fun salvageRebuildsTakeFromSidecar() = runTest {
+        val store = store { null }
+        val take = store.begin(now = 1_000, bitrate = 192_000)
+        val recorder = AacRecorder(take.file, 48_000, sidecar = take.sidecar).apply { start() }
+        val bytes = ByteArray(960 * 2) { (it % 50).toByte() }
+        repeat(50) { recorder.encode(bytes, bytes.size) }
+        recorder.abort()  // an encoder failure: the MP4 is dropped, the sidecar kept
+        val row = checkNotNull(store.salvage(take, "codec died"))
+        assertEquals(RecordingStatus.INCOMPLETE, row.status)
+        assertTrue(checkNotNull(probeM4a(take.file)).durationUs > 500_000)
+    }
+
     @Test fun discardRemovesRowAndFiles() = runTest {
         val store = store { copyInto }
         val take = store.begin(now = 1_000, bitrate = 192_000).also(::fakeTake)

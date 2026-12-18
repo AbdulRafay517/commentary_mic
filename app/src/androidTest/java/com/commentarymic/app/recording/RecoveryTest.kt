@@ -30,8 +30,7 @@ class RecoveryTest {
         dir.deleteRecursively()
     }
 
-    /** Encodes [seconds] of tone and then drops the recorder without finish(), as a process kill would. */
-    private fun abandonedTake(take: PendingTake, seconds: Int) {
+    private fun toneRecorder(take: PendingTake, seconds: Int): AacRecorder {
         val recorder = AacRecorder(take.file, 48_000, sidecar = take.sidecar).apply { start() }
         val chunk = FloatArray(960)
         val bytes = ByteArray(960 * 2)
@@ -42,7 +41,11 @@ class RecoveryTest {
             floatToPcm16(chunk, chunk.size, bytes)
             recorder.encode(bytes, bytes.size)
         }
+        return recorder
     }
+
+    /** A process kill: the MP4 never gets its index (abort drops it) but the sidecar survives. */
+    private fun abandonedTake(take: PendingTake, seconds: Int) = toneRecorder(take, seconds).abort()
 
     @Test fun interruptedTakeIsRecoveredAsIncomplete() = runTest {
         val take = store.begin(now = 1_000, bitrate = 192_000)
@@ -64,6 +67,17 @@ class RecoveryTest {
         assertEquals(RecordingStatus.FAILED, checkNotNull(db.recordings().get(take.id)).status)
         assertFalse(take.file.exists())
         assertFalse(take.sidecar.exists())
+    }
+
+    // Killed during the folder copy: the MP4 is final, the sidecar already gone; the take must survive.
+    @Test fun finalizedTakeWithoutSidecarIsKept() = runTest {
+        val take = store.begin(now = 1_000, bitrate = 192_000)
+        toneRecorder(take, seconds = 1).finish()
+        assertFalse(take.sidecar.exists())
+        val report = recoverInterrupted(db.recordings(), store)
+        assertEquals(1, report.recovered)
+        assertEquals(RecordingStatus.INCOMPLETE, checkNotNull(db.recordings().get(take.id)).status)
+        assertTrue(take.file.exists())
     }
 
     @Test fun completedTakesAreUntouched() = runTest {

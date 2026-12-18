@@ -28,6 +28,11 @@ class RecordingFormatTest {
     @Test fun notExportedLabel() =
         assertEquals("Saved in app storage — choose a folder to move it", statusLabel(row(RecordingStatus.COMPLETED, exported = false)))
 
+    @Test fun takeInProgressSaysRecording() {
+        assertEquals("Recording…", statusLabel(row(RecordingStatus.RECORDING, exported = false)))
+        assertEquals("Recording…", statusLabel(row(RecordingStatus.PREPARING, exported = false)))
+    }
+
     @Test fun completedExportedHasNoLabel() = assertNull(statusLabel(row(RecordingStatus.COMPLETED, exported = true)))
 
     @Test fun renameRejectsSlash() {

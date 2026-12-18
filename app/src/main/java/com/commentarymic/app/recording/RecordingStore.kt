@@ -6,7 +6,6 @@ import com.commentarymic.app.data.db.RecordingDao
 import com.commentarymic.app.data.db.RecordingEntity
 import com.commentarymic.app.platform.Exporter
 import java.io.File
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,9 +49,18 @@ class RecordingStore(
             sampleRate = probe?.sampleRate ?: 48_000,
             channels = probe?.channels ?: 1,
         )
-        val saved = if (status == RecordingStatus.COMPLETED || status == RecordingStatus.INCOMPLETE) export(row, take.file) else row
-        dao.upsert(saved)
-        return saved
+        // The final status lands before the (possibly slow) copy, so a kill mid-export never leaves a
+        // finished take looking interrupted.
+        dao.upsert(row)
+        return if (status == RecordingStatus.COMPLETED || status == RecordingStatus.INCOMPLETE) export(row, take.file) else row
+    }
+
+    /** After an encoder failure the sidecar still holds every frame: keep them as an INCOMPLETE take. */
+    suspend fun salvage(take: PendingTake, message: String): RecordingEntity? {
+        val probe = if (take.sidecar.exists()) remuxAdts(take.sidecar, take.file) else null
+        if (probe != null && probe.durationUs >= MIN_RECOVERED_US) return complete(take, RecordingStatus.INCOMPLETE, probe)
+        fail(take, message)
+        return null
     }
 
     suspend fun discard(take: PendingTake) {
@@ -68,22 +76,26 @@ class RecordingStore(
 
     suspend fun retryExports(): Int = dao.notExported().count { row ->
         val file = File(checkNotNull(row.fileUri.toUri().path))
-        file.exists() && export(row, file).also { dao.upsert(it) }.exported
+        file.exists() && export(row, file).exported
     }
 
+    /**
+     * Copies the take to the user's folder. The row points at the copy before the local file goes, so a
+     * kill in between leaves a duplicate, never a row pointing at nothing. Any provider failure — some
+     * throw runtime exceptions, not just IOException — keeps the take in app storage.
+     */
     private suspend fun export(row: RecordingEntity, file: File): RecordingEntity {
         val exportTo = exporter() ?: return row
-        return try {
-            val uri = exportTo.invoke(file, "${row.displayName}.m4a")
-            if (!file.delete()) Log.w(TAG, "exported ${row.id} but could not delete the local copy")
-            row.copy(fileUri = uri.toString(), exported = true)
-        } catch (e: IOException) {
+        val uri = try {
+            exportTo.invoke(file, "${row.displayName}.m4a")
+        } catch (e: Exception) {
             Log.w(TAG, "export of ${row.id} failed; kept in app storage", e)
-            row
-        } catch (e: SecurityException) {
-            Log.w(TAG, "folder access lost; ${row.id} kept in app storage", e)
-            row
+            return row
         }
+        val exported = row.copy(fileUri = uri.toString(), exported = true)
+        dao.upsert(exported)
+        if (!file.delete()) Log.w(TAG, "exported ${row.id} but could not delete the local copy")
+        return exported
     }
 
     private fun deleteFiles(take: PendingTake) {

@@ -33,6 +33,13 @@ class RecordingsScreenTest {
         rule.onNodeWithContentDescription("Play cm-f").assertDoesNotExist()
     }
 
+    @Test fun takeInProgressHasNoActions() {
+        rule.setContent { RecordingsScreen(listOf(row("r", RecordingStatus.RECORDING)), null, actions) }
+        rule.onNodeWithText("Recording…").assertExists()
+        rule.onNodeWithContentDescription("Play cm-r").assertDoesNotExist()
+        rule.onNodeWithContentDescription("More actions for cm-r").assertDoesNotExist()
+    }
+
     @Test fun deleteAsksForConfirmation() {
         rule.setContent { RecordingsScreen(listOf(row("a", RecordingStatus.COMPLETED)), null, actions) }
         rule.onNodeWithContentDescription("More actions for cm-a").performClick()

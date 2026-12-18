@@ -355,13 +355,16 @@ class SessionController(
         val frames = rec?.result?.framesEncoded ?: 0L
         val error = rec?.error
         val integrity = TakeIntegrity(finalStats.recordOverflowFrames, finalStats.inputXRuns, passedInputLost, silenced)
-        val status = recordingStatus(frames, integrity, error)
-        val saved = rec?.let { settle(it.take, status, error) }
+        val encodedStatus = recordingStatus(frames, integrity, error)
+        val saved = rec?.let { settle(it.take, encodedStatus, error) }
+        // A salvaged encoder failure comes back INCOMPLETE; everything else keeps the encoded status.
+        val status = saved?.status ?: encodedStatus
         val event = if (status == RecordingStatus.FAILED) SessionEvent.FinalizeFailed else SessionEvent.Finalized
 
         val message = when {
             status == RecordingStatus.FAILED && error == null -> "Recording too short — nothing was saved"
             status == RecordingStatus.FAILED -> "Recording failed: ${error?.message}"
+            error != null -> "Recording hit an error — the audio up to it was saved"
             finalStats.recordOverflowFrames > 0 || finalStats.inputXRuns > 0 -> "Recording incomplete — audio was dropped"
             stopReason != null -> stopReason
             saved?.exported == false -> SAVED_IN_APP_STORAGE
@@ -378,13 +381,13 @@ class SessionController(
     private fun readStats(): EngineStats =
         EngineStats.from(LongArray(EngineStats.SIZE).also { NativeEngine.nativeStats(it) })
 
-    /** Test and too-short takes vanish; failed ones keep a FAILED row; the rest are finalized and exported. */
+    /** Test and too-short takes vanish; failed ones are salvaged from the sidecar or kept as FAILED rows. */
     private suspend fun settle(take: PendingTake, status: RecordingStatus, error: Throwable?): RecordingEntity? = try {
         when {
             testSession -> null.also { store.discard(take) }
             status != RecordingStatus.FAILED -> store.complete(take, status, probeM4a(take.file))
             error == null -> null.also { store.discard(take) }
-            else -> null.also { store.fail(take, error.message ?: error.javaClass.simpleName) }
+            else -> store.salvage(take, error.message ?: error.javaClass.simpleName)
         }
     } catch (e: Exception) {
         Log.e(TAG, "could not update the library for take ${take.id}", e)

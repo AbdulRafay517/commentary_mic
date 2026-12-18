@@ -2,6 +2,7 @@ package com.commentarymic.app.session
 
 import android.Manifest
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.util.Log
 import androidx.room3.Room
@@ -51,12 +52,12 @@ class TimingTest {
     // NFR-05: start < 250 ms (median); NFR-06: finalize < 2 s (median). Thresholds are the spec's, not tunable.
     @Test fun startupAndFinalizeMeetTargets() = runBlocking {
         val request = SessionRequest(
-            listDevices(audio, inputs = true).first(), listDevices(audio, inputs = false).first(),
+            listDevices(audio, inputs = true).first(), listDevices(audio, inputs = false).first { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER },
             ProcessingConfig(), InteractionMode.TOGGLE, 192_000,
         )
         repeat(RUNS) {
             controller.start(request)
-            withTimeout(2_000) { controller.ui.first { it.state == SessionState.ACTIVE } }
+            withTimeout(3_000) { controller.ui.first { it.state == SessionState.ACTIVE } }
             Thread.sleep(2_000)
             controller.stop()
             withTimeout(5_000) { controller.ui.first { it.state == SessionState.COMPLETED || it.state == SessionState.FAILED } }

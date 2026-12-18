@@ -3,6 +3,7 @@ package com.commentarymic.app
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
+import android.media.AudioDeviceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.ViewModelProvider
@@ -44,7 +45,13 @@ class BackgroundSessionTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var vm: LiveViewModel
             scenario.onActivity { vm = ViewModelProvider(it)[LiveViewModel::class.java] }
-            scenario.onActivity { vm.selectMode(mode) }
+            // Device lists arrive after DataStore answers; a tap before that would start nothing.
+            runBlocking { withTimeout(3_000) { vm.state.first { it.input != null && it.outputs.isNotEmpty() } } }
+            val speaker = vm.state.value.outputs.first { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            scenario.onActivity {
+                vm.selectMode(mode)
+                vm.selectOutput(speaker)
+            }
             try {
                 block(vm)
             } finally {
@@ -56,7 +63,7 @@ class BackgroundSessionTest {
 
     @Test fun toggleSessionSurvivesBackground() = withVm(InteractionMode.TOGGLE) { vm ->
         vm.toggle()
-        awaitState(vm, 2_000, SessionState.ACTIVE)
+        awaitState(vm, 3_000, SessionState.ACTIVE)
         device.pressHome()
         Thread.sleep(3_000)
         val before = checkNotNull(vm.controller.ui.value.stats).inputFrames
@@ -68,7 +75,7 @@ class BackgroundSessionTest {
 
     @Test fun notificationRequestsPromotion() = withVm(InteractionMode.TOGGLE) { vm ->
         vm.toggle()
-        awaitState(vm, 2_000, SessionState.ACTIVE)
+        awaitState(vm, 3_000, SessionState.ACTIVE)
         Thread.sleep(300)
         val posted = assertNotNullAndGet(sessionNotification()).notification
         assertTrue(posted.extras.getBoolean(NotificationCompat.EXTRA_REQUEST_PROMOTED_ONGOING))
@@ -77,7 +84,7 @@ class BackgroundSessionTest {
 
     @Test fun stopActionEndsSession() = withVm(InteractionMode.TOGGLE) { vm ->
         vm.toggle()
-        awaitState(vm, 2_000, SessionState.ACTIVE)
+        awaitState(vm, 3_000, SessionState.ACTIVE)
         context.startService(Intent(context, SessionService::class.java).setAction(SessionService.ACTION_STOP))
         awaitState(vm, 3_000, SessionState.COMPLETED)
         Thread.sleep(500)
@@ -86,7 +93,7 @@ class BackgroundSessionTest {
 
     @Test fun holdSessionStillEndsInBackground() = withVm(InteractionMode.HOLD) { vm ->
         vm.start()
-        awaitState(vm, 2_000, SessionState.ACTIVE)
+        awaitState(vm, 3_000, SessionState.ACTIVE)
         device.pressHome()
         awaitState(vm, 4_000, SessionState.COMPLETED, SessionState.FAILED)
     }

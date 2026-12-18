@@ -2,6 +2,7 @@ package com.commentarymic.app.session
 
 import android.Manifest
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
@@ -11,6 +12,8 @@ import androidx.test.rule.GrantPermissionRule
 import com.commentarymic.app.audio.ProcessingConfig
 import com.commentarymic.app.audio.listDevices
 import com.commentarymic.app.data.db.AppDatabase
+import com.commentarymic.app.platform.START_MIN_FREE_BYTES
+import com.commentarymic.app.platform.STOP_FREE_BYTES
 import com.commentarymic.app.recording.RecordingStatus
 import com.commentarymic.app.recording.RecordingStore
 import kotlinx.coroutines.CoroutineScope
@@ -39,7 +42,10 @@ class InterruptionEndToEndTest {
     private val store = RecordingStore(File(context.cacheDir, "interruption-takes"), db.recordings()) { null }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val interruptions = MutableSharedFlow<Interruption>(extraBufferCapacity = 4)
-    private val controller = SessionController(context, scope, db.sessions(), store, interruptions = interruptions)
+    @Volatile private var free = 1L shl 40
+    private val controller = SessionController(
+        context, scope, db.sessions(), store, interruptions = interruptions, freeSpace = { free },
+    )
 
     @After fun tearDown() {
         controller.stop()
@@ -50,14 +56,17 @@ class InterruptionEndToEndTest {
 
     private val live = setOf(SessionState.PREPARING, SessionState.ACTIVE, SessionState.OUTPUT_LOST, SessionState.STOPPING, SessionState.FINALIZING)
 
+    private fun builtInSpeaker() =
+        listDevices(audio, inputs = false).first { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+
     private fun startActive() = runBlocking {
         controller.toggle(
             SessionRequest(
-                listDevices(audio, inputs = true).first(), listDevices(audio, inputs = false).first(),
+                listDevices(audio, inputs = true).first(), builtInSpeaker(),
                 ProcessingConfig(), InteractionMode.TOGGLE, 192_000,
             ),
         )
-        withTimeout(2_000) { controller.ui.first { it.state == SessionState.ACTIVE } }
+        withTimeout(3_000) { controller.ui.first { it.state == SessionState.ACTIVE } }
         Thread.sleep(1_000)
     }
 
@@ -76,6 +85,27 @@ class InterruptionEndToEndTest {
         controller.stop()
         val done = withTimeout(4_000) { controller.ui.first { it.state == SessionState.COMPLETED } }
         assertEquals(RecordingStatus.INCOMPLETE, done.lastStatus)
+    }
+
+    // Review Focus 3: the controller's own once-a-second check stops the take before the muxer can fail.
+    @Test fun lowStorageStopsAndFinalizes() = runBlocking {
+        startActive()
+        free = STOP_FREE_BYTES - 1
+        val done = withTimeout(4_000) { controller.ui.first { it.state == SessionState.COMPLETED } }
+        assertEquals("Storage almost full — recording stopped and saved", done.message)
+        assertNotNull(db.recordings().get(checkNotNull(done.lastRecordingId)))
+    }
+
+    @Test fun startRefusedUnder50MiB() = runBlocking {
+        free = START_MIN_FREE_BYTES - 1
+        controller.toggle(
+            SessionRequest(
+                listDevices(audio, inputs = true).first(), builtInSpeaker(),
+                ProcessingConfig(), InteractionMode.TOGGLE, 192_000,
+            ),
+        )
+        val done = withTimeout(2_000) { controller.ui.first { it.state == SessionState.FAILED } }
+        assertEquals("Not enough free storage to record (need 50 MB)", done.message)
     }
 
     @Test fun transientLossKeepsSessionLive() = runBlocking {

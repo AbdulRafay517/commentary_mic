@@ -11,7 +11,8 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 private const val TAG = "Recovery"
-private const val MIN_RECOVERED_US = 100_000L
+/** Below this a recovered take is noise, not audio worth keeping (matches MIN_RECORDING_FRAMES). */
+const val MIN_RECOVERED_US = 100_000L
 
 data class RecoveryReport(val recovered: Int, val failed: Int, val exported: Int)
 
@@ -53,8 +54,9 @@ fun remuxAdts(sidecar: File, out: File): ProbeResult? {
 }
 
 /**
- * A take still PREPARING or RECORDING at launch was cut off by a crash or kill. Its MP4 has no index,
- * so it is rebuilt from the sidecar and kept as INCOMPLETE, never COMPLETED (NFR-03), or marked FAILED.
+ * A take still PREPARING or RECORDING at launch was cut off by a crash or kill. Whatever is playable —
+ * the MP4 itself, or the sidecar rebuilt into one — is kept as INCOMPLETE, never COMPLETED (NFR-03);
+ * a take with nothing playable is marked FAILED.
  */
 suspend fun recoverInterrupted(dao: RecordingDao, store: RecordingStore): RecoveryReport {
     var recovered = 0
@@ -62,7 +64,10 @@ suspend fun recoverInterrupted(dao: RecordingDao, store: RecordingStore): Recove
     for (row in dao.inStatus(listOf(RecordingStatus.PREPARING, RecordingStatus.RECORDING))) {
         val file = File(checkNotNull(row.fileUri.toUri().path))
         val sidecar = File(file.parentFile, "${row.id}.aac")
-        val probe = if (sidecar.exists()) remuxAdts(sidecar, file) else null
+        // A take killed after its MP4 was finalized (during the folder copy) is already playable; only an
+        // unfinalized one needs rebuilding from the sidecar.
+        val probe = probeM4a(file)?.takeIf { it.durationUs >= MIN_RECOVERED_US }
+            ?: if (sidecar.exists()) remuxAdts(sidecar, file) else null
         deleteQuietly(sidecar)
         if (probe != null && probe.durationUs >= MIN_RECOVERED_US) {
             dao.upsert(

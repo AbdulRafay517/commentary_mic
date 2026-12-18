@@ -10,6 +10,7 @@ import com.commentarymic.app.data.db.RecordingEntity
 import com.commentarymic.app.graph
 import com.commentarymic.app.platform.deleteRecording
 import com.commentarymic.app.platform.renameRecording
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 private const val TAG = "RecordingsViewModel"
@@ -38,25 +40,36 @@ class RecordingsViewModel(app: Application) : AndroidViewModel(app) {
     /** One take at a time: starting another releases the current player. */
     fun play(row: RecordingEntity) {
         closePlayer()
-        try {
-            val mp = MediaPlayer().apply {
-                setDataSource(getApplication(), row.fileUri.toUri())
-                prepare()
-                setOnCompletionListener { _player.value = _player.value?.copy(playing = false, positionMs = 0) }
-                start()
+        viewModelScope.launch {
+            // SAF documents can be slow to open, and a revoked folder throws SecurityException, not IOException.
+            val mp = withContext(Dispatchers.IO) { openPlayer(row) }
+            if (mp == null) {
+                _message.value = "This recording can't be played"
+                return@launch
             }
+            mp.setOnCompletionListener { _player.value = _player.value?.copy(playing = false, positionMs = 0) }
+            mp.start()
             media = mp
             _player.value = PlayerState(row.id, row.displayName, 0, mp.duration.toLong(), playing = true)
-            ticker = viewModelScope.launch {
+            ticker = launch {
                 while (isActive) {
                     delay(POSITION_POLL_MS)
                     media?.let { m -> _player.value = _player.value?.copy(positionMs = m.currentPosition.toLong(), playing = m.isPlaying) }
                 }
             }
-        } catch (e: IOException) {
+        }
+    }
+
+    private fun openPlayer(row: RecordingEntity): MediaPlayer? {
+        val mp = MediaPlayer()
+        return try {
+            mp.setDataSource(getApplication(), row.fileUri.toUri())
+            mp.prepare()
+            mp
+        } catch (e: Exception) {
             Log.w(TAG, "cannot play ${row.id}", e)
-            _message.value = "This recording can't be played"
-            closePlayer()
+            mp.release()
+            null
         }
     }
 

@@ -80,7 +80,8 @@ private fun RecordingRow(row: RecordingEntity, actions: RecordingsActions) {
     val menu = remember { mutableStateOf(false) }
     val confirmDelete = remember { mutableStateOf(false) }
     val renaming = remember { mutableStateOf(false) }
-    val playable = row.status != RecordingStatus.FAILED && row.fileUri.isNotEmpty()
+    val inProgress = isInProgress(row)
+    val playable = !inProgress && row.status != RecordingStatus.FAILED && row.fileUri.isNotEmpty()
     ListItem(
         headlineContent = { Text(row.displayName) },
         supportingContent = {
@@ -101,7 +102,8 @@ private fun RecordingRow(row: RecordingEntity, actions: RecordingsActions) {
                 ) { Text("Play") }
             }
         },
-        trailingContent = {
+        trailingContent = trailing@{
+            if (inProgress) return@trailing
             Box {
                 IconButton(onClick = { menu.value = true }, modifier = Modifier.semantics { contentDescription = "More actions for ${row.displayName}" }) {
                     Text("⋮", style = MaterialTheme.typography.titleLarge)

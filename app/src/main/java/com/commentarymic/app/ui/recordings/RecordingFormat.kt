@@ -20,8 +20,13 @@ fun formatSize(bytes: Long): String {
 
 /** NFR-03: an imperfect take always says so; a clean, exported one needs no label. */
 fun statusLabel(r: RecordingEntity): String? = when {
+    isInProgress(r) -> "Recording…"
     r.status == RecordingStatus.INCOMPLETE -> "Incomplete — audio was dropped or interrupted"
     r.status == RecordingStatus.FAILED -> "Recording failed"
     !r.exported -> SAVED_IN_APP_STORAGE
     else -> null
 }
+
+/** The take being written right now: its file is unfinished, so nothing may play, share or delete it. */
+fun isInProgress(r: RecordingEntity): Boolean =
+    r.status == RecordingStatus.RECORDING || r.status == RecordingStatus.PREPARING

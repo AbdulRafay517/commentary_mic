@@ -8,12 +8,12 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.content.ContextCompat
 import com.commentarymic.app.graph
-import com.commentarymic.app.session.SessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    private var seenLive = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -37,25 +38,34 @@ class SessionService : Service() {
         val first = notificationContent(controller.ui.value)
             ?: NotificationContent("Starting…", "", "", null, warning = false, showStop = false)
         startForeground(NOTIFICATION_ID, buildSessionNotification(this, first), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        if (watcher == null) watcher = scope.launch { follow() }
+        if (watcher == null) {
+            watcher = scope.launch { follow() }
+            // A start the controller rejects never goes live; don't hold the foreground forever.
+            scope.launch {
+                delay(START_WATCHDOG_MS)
+                if (!seenLive && notificationContent(controller.ui.value) == null) finish()
+            }
+        }
         return START_NOT_STICKY
     }
 
     private suspend fun follow() {
-        var seenLive = false
         graph.controller.ui.map(::notificationContent).distinctUntilChanged().collect { content ->
             if (content == null) {
-                // IDLE before the session starts is not the end; a terminal state after it is.
-                if (seenLive || graph.controller.ui.value.state != SessionState.IDLE) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+                // Only a terminal state after this session went live ends the service: the previous
+                // session's COMPLETED, still showing when we start, must not.
+                if (seenLive) finish()
             } else {
                 seenLive = true
                 getSystemService(NotificationManager::class.java)
                     .notify(NOTIFICATION_ID, buildSessionNotification(this, content))
             }
         }
+    }
+
+    private fun finish() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -66,6 +76,7 @@ class SessionService : Service() {
     companion object {
         const val ACTION_STOP = "com.commentarymic.app.action.STOP"
         const val NOTIFICATION_ID = 1
+        private const val START_WATCHDOG_MS = 5_000L
 
         fun start(context: Context) =
             ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))

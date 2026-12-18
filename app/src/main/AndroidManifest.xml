@@ -10,6 +10,7 @@
 
     <application
         android:name=".CommentaryMicApp"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="Commentary Mic"
         android:theme="@style/Theme.CommentaryMic">
