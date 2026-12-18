@@ -119,6 +119,8 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
 
     oboe::AudioStreamBuilder out;
     out.setDirection(oboe::Direction::Output)
+        ->setUsage(oboe::Usage::Media)          // PRD §15: monitoring is media playback of speech
+        ->setContentType(oboe::ContentType::Speech)
         ->setDeviceId(outputDeviceId)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Mono)

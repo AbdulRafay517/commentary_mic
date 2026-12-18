@@ -25,26 +25,29 @@ class PcmAndStatusTest {
     }
 
     @Test fun cleanRecordingIsCompleted() =
-        assertEquals(RecordingStatus.COMPLETED, recordingStatus(48000, 0, 0, false, null))
+        assertEquals(RecordingStatus.COMPLETED, recordingStatus(48000, TakeIntegrity(), null))
 
     @Test fun overflowIsIncomplete() =
-        assertEquals(RecordingStatus.INCOMPLETE, recordingStatus(48000, 1, 0, false, null))
+        assertEquals(RecordingStatus.INCOMPLETE, recordingStatus(48000, TakeIntegrity(overflowFrames = 1), null))
 
     @Test fun inputLossIsIncomplete() =
-        assertEquals(RecordingStatus.INCOMPLETE, recordingStatus(48000, 0, 0, true, null))
+        assertEquals(RecordingStatus.INCOMPLETE, recordingStatus(48000, TakeIntegrity(inputLost = true), null))
 
     @Test fun zeroFramesIsFailed() =
-        assertEquals(RecordingStatus.FAILED, recordingStatus(0, 0, 0, false, null))
+        assertEquals(RecordingStatus.FAILED, recordingStatus(0, TakeIntegrity(), null))
 
     @Test fun errorIsFailed() =
-        assertEquals(RecordingStatus.FAILED, recordingStatus(48000, 0, 0, false, IOException()))
+        assertEquals(RecordingStatus.FAILED, recordingStatus(48000, TakeIntegrity(), IOException()))
 
     @Test fun inputXRunIsIncomplete() =
-        assertEquals(RecordingStatus.INCOMPLETE, recordingStatus(48000, 0, 1, false, null))
+        assertEquals(RecordingStatus.INCOMPLETE, recordingStatus(48000, TakeIntegrity(inputXRuns = 1), null))
 
     @Test fun takeShorterThanMinimumIsFailed() =
-        assertEquals(RecordingStatus.FAILED, recordingStatus(MIN_RECORDING_FRAMES - 1, 0, 0, false, null))
+        assertEquals(RecordingStatus.FAILED, recordingStatus(MIN_RECORDING_FRAMES - 1, TakeIntegrity(), null))
 
     @Test fun takeAtMinimumIsCompleted() =
-        assertEquals(RecordingStatus.COMPLETED, recordingStatus(MIN_RECORDING_FRAMES, 0, 0, false, null))
+        assertEquals(RecordingStatus.COMPLETED, recordingStatus(MIN_RECORDING_FRAMES, TakeIntegrity(), null))
+
+    @Test fun silencedTakeIsIncomplete() =
+        assertEquals(RecordingStatus.INCOMPLETE, recordingStatus(48_000, TakeIntegrity(silenced = true), null))
 }

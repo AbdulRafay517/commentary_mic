@@ -22,7 +22,7 @@ data class PendingTake(val id: String, val file: File, val sidecar: File, val di
  * folder. A failed copy leaves the take playable here, flagged not exported, and retried later.
  */
 class RecordingStore(
-    private val dir: File,
+    val dir: File,
     private val dao: RecordingDao,
     private val exporter: suspend () -> Exporter?,
 ) {

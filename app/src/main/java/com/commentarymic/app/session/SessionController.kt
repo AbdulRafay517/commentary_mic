@@ -16,21 +16,26 @@ import com.commentarymic.app.audio.removedDeviceIds
 import com.commentarymic.app.data.db.RecordingEntity
 import com.commentarymic.app.data.db.SessionDao
 import com.commentarymic.app.data.db.SessionEntity
+import com.commentarymic.app.platform.STOP_FREE_BYTES
+import com.commentarymic.app.platform.canStartRecording
+import com.commentarymic.app.platform.freeBytes
 import com.commentarymic.app.recording.AacRecorder
 import com.commentarymic.app.recording.EncodeResult
-import com.commentarymic.app.recording.RECORDING_CHUNK_FRAMES
 import com.commentarymic.app.recording.PendingTake
+import com.commentarymic.app.recording.RECORDING_CHUNK_FRAMES
 import com.commentarymic.app.recording.RecordingStatus
 import com.commentarymic.app.recording.RecordingStore
 import com.commentarymic.app.recording.SAVED_IN_APP_STORAGE
-import com.commentarymic.app.recording.probeM4a
+import com.commentarymic.app.recording.TakeIntegrity
 import com.commentarymic.app.recording.floatToPcm16
+import com.commentarymic.app.recording.probeM4a
 import com.commentarymic.app.recording.recordingStatus
 import com.commentarymic.app.recording.runRecordingLoop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "SessionController"
 private const val POLL_MS = 100L
+private const val STORAGE_CHECK_TICKS = 10  // once a second
 
 sealed interface RouteCheck {
     data object Verified : RouteCheck
@@ -111,6 +117,7 @@ class SessionController(
     private val sessions: SessionDao,
     private val store: RecordingStore,
     private val recoveryDone: suspend () -> Unit = {},
+    private val interruptions: Flow<Interruption> = InterruptionMonitor(context).events(),
 ) {
     // Every mutation runs on this one thread, so start/stop/poll never interleave.
     private val confined = Dispatchers.Default.limitedParallelism(1)
@@ -128,6 +135,10 @@ class SessionController(
     private var lastLiveStats: EngineStats? = null
     private val removedIds = mutableSetOf<Int>()
     private var removedJob: Job? = null
+    private var interruptionJob: Job? = null
+    private var silenced = false
+    private var stopReason: String? = null
+    private var ticks = 0
     private var recording: Recording? = null
 
     fun start(request: SessionRequest) {
@@ -167,6 +178,9 @@ class SessionController(
         outputLostAt = null
         inputLostAt = null
         passedInputLost = false
+        silenced = false
+        stopReason = null
+        ticks = 0
         lastLiveStats = null
         removedIds.clear()
         recording = null
@@ -176,6 +190,8 @@ class SessionController(
                 lastStatus = null, activeSinceWall = null, sessionId = UUID.randomUUID().toString(), mode = request.mode,
             )
         }
+
+        if (!canStartRecording(freeBytes(store.dir))) return failSetup("Not enough free storage to record (need 50 MB)")
 
         NativeEngine.nativeSetGainDb(processing.gainDb)
         val preset = inputPresetFor(processing, unprocessedSupported())
@@ -198,6 +214,7 @@ class SessionController(
         activeSince = SystemClock.elapsedRealtime()
         _ui.update { it.copy(activeSinceWall = System.currentTimeMillis()) }
         removedJob = scope.launch(confined) { removedDeviceIds(audioManager).collect { removedIds += it } }
+        interruptionJob = scope.launch(confined) { interruptions.collect { handleInterruption(it) } }
         scope.launch(confined) { pollWhileLive() }
     }
 
@@ -249,10 +266,27 @@ class SessionController(
             _ui.update { it.copy(stats = stats, elapsedMs = SystemClock.elapsedRealtime() - activeSince) }
             val ui = _ui.value
             lossEvents(ui.input?.id ?: 0, ui.output?.id ?: 0, removedIds, stats).forEach { handleLoss(it) }
+            if (++ticks % STORAGE_CHECK_TICKS == 0) {
+                val free = freeBytes(store.dir)
+                if (free < STOP_FREE_BYTES) handleInterruption(Interruption.LowStorage(free))
+            }
             val rec = recording
             if (rec != null && recorderDied(rec.error, rec.thread.isAlive) && dispatch(SessionEvent.StopRequested)) {
                 finishSession()
             }
+        }
+    }
+
+    private suspend fun handleInterruption(i: Interruption) {
+        if (_ui.value.state !in setOf(SessionState.ACTIVE, SessionState.OUTPUT_LOST)) return
+        _ui.update { it.copy(message = messageFor(i)) }
+        when (actionFor(i)) {
+            InterruptionAction.STOP_AND_FINALIZE -> if (dispatch(SessionEvent.StopRequested)) {
+                stopReason = messageFor(i)
+                finishSession()
+            }
+            InterruptionAction.MARK_INCOMPLETE -> silenced = true
+            InterruptionAction.WARN_AND_CONTINUE -> Unit
         }
     }
 
@@ -273,6 +307,7 @@ class SessionController(
 
     private suspend fun finishSession() {
         removedJob?.cancel()
+        interruptionJob?.cancel()
         NativeEngine.nativeStop()
         effects?.release()
         effects = null
@@ -284,7 +319,8 @@ class SessionController(
         rec?.thread?.join()
         val frames = rec?.result?.framesEncoded ?: 0L
         val error = rec?.error
-        val status = recordingStatus(frames, finalStats.recordOverflowFrames, finalStats.inputXRuns, passedInputLost, error)
+        val integrity = TakeIntegrity(finalStats.recordOverflowFrames, finalStats.inputXRuns, passedInputLost, silenced)
+        val status = recordingStatus(frames, integrity, error)
         val saved = rec?.let { settle(it.take, status, error) }
         val event = if (status == RecordingStatus.FAILED) SessionEvent.FinalizeFailed else SessionEvent.Finalized
 
@@ -292,6 +328,7 @@ class SessionController(
             status == RecordingStatus.FAILED && error == null -> "Recording too short — nothing was saved"
             status == RecordingStatus.FAILED -> "Recording failed: ${error?.message}"
             finalStats.recordOverflowFrames > 0 || finalStats.inputXRuns > 0 -> "Recording incomplete — audio was dropped"
+            stopReason != null -> stopReason
             saved?.exported == false -> SAVED_IN_APP_STORAGE
             else -> _ui.value.message
         }

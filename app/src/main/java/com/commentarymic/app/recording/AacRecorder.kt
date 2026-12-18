@@ -24,16 +24,20 @@ data class ProbeResult(val durationUs: Long, val sampleRate: Int, val channels: 
 
 enum class RecordingStatus { PREPARING, RECORDING, COMPLETED, INCOMPLETE, FAILED }
 
-fun recordingStatus(
-    framesEncoded: Long,
-    overflowFrames: Long,
-    inputXRuns: Long,
-    inputLost: Boolean,
-    error: Throwable?,
-): RecordingStatus =
+/** Anything that dropped, silenced or cut audio. A take with any of these is never COMPLETED (NFR-03). */
+data class TakeIntegrity(
+    val overflowFrames: Long = 0,
+    val inputXRuns: Long = 0,
+    val inputLost: Boolean = false,
+    val silenced: Boolean = false,
+) {
+    val damaged: Boolean get() = overflowFrames > 0 || inputXRuns > 0 || inputLost || silenced
+}
+
+fun recordingStatus(framesEncoded: Long, integrity: TakeIntegrity, error: Throwable?): RecordingStatus =
     when {
         error != null || framesEncoded < MIN_RECORDING_FRAMES -> RecordingStatus.FAILED
-        overflowFrames > 0 || inputXRuns > 0 || inputLost -> RecordingStatus.INCOMPLETE
+        integrity.damaged -> RecordingStatus.INCOMPLETE
         else -> RecordingStatus.COMPLETED
     }
 

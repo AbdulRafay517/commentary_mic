@@ -26,5 +26,5 @@ class AppGraph(app: Application) {
         }
     }
     val recovery = CompletableDeferred<Unit>()
-    val controller by lazy { SessionController(app, appScope, db.sessions(), store) { recovery.await() } }
+    val controller by lazy { SessionController(app, appScope, db.sessions(), store, recoveryDone = { recovery.await() }) }
 }
