@@ -20,7 +20,7 @@ data class EncodeResult(val framesEncoded: Long, val durationUs: Long, val bitRa
 
 data class ProbeResult(val durationUs: Long, val sampleRate: Int, val channels: Int, val mime: String)
 
-enum class RecordingStatus { COMPLETED, INCOMPLETE, FAILED }
+enum class RecordingStatus { PREPARING, RECORDING, COMPLETED, INCOMPLETE, FAILED }
 
 fun recordingStatus(
     framesEncoded: Long,
