@@ -59,4 +59,6 @@ class AudioEngine {
     std::atomic<bool> inputLost_{false};
     std::atomic<bool> outputLost_{false};
     std::atomic<bool> outputOpen_{false};
+    std::atomic<oboe::AudioStream*> inputStream_{nullptr};   // current streams, for error callbacks
+    std::atomic<oboe::AudioStream*> outputStream_{nullptr};
 };

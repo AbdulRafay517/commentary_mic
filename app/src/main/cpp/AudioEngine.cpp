@@ -20,8 +20,10 @@ class AudioEngine::InputCallback : public oboe::AudioStreamDataCallback,
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* audioData, int32_t numFrames) override {
         return engine_.onInput(static_cast<const float*>(audioData), numFrames);
     }
-    void onErrorAfterClose(oboe::AudioStream*, oboe::Result) override {
-        engine_.inputLost_.store(true, std::memory_order_relaxed);
+    // Before close, so the poll sees the loss a close() earlier; the pointer check drops a late
+    // error from a previous session's stream (the callback object is shared across sessions).
+    void onErrorBeforeClose(oboe::AudioStream* stream, oboe::Result) override {
+        if (stream == engine_.inputStream_.load()) engine_.inputLost_.store(true, std::memory_order_relaxed);
     }
 
  private:
@@ -36,7 +38,8 @@ class AudioEngine::OutputCallback : public oboe::AudioStreamDataCallback,
         return engine_.onOutput(static_cast<float*>(audioData), numFrames);
     }
     // No reopen here: FR-11 forbids falling back to another output.
-    void onErrorAfterClose(oboe::AudioStream*, oboe::Result) override {
+    void onErrorBeforeClose(oboe::AudioStream* stream, oboe::Result) override {
+        if (stream != engine_.outputStream_.load()) return;
         engine_.outputOpen_.store(false, std::memory_order_relaxed);
         engine_.outputLost_.store(true, std::memory_order_relaxed);
     }
@@ -120,6 +123,8 @@ oboe::Result AudioEngine::start(int32_t inputDeviceId, int32_t outputDeviceId, i
     actualInputId_ = input_->getDeviceId();
     actualOutputId_ = output_->getDeviceId();
     sampleRate_ = input_->getSampleRate();
+    inputStream_.store(input_.get());
+    outputStream_.store(output_.get());
     outputOpen_.store(true, std::memory_order_relaxed);
 
     result = output_->requestStart();
@@ -139,6 +144,7 @@ void AudioEngine::stop() {
 void AudioEngine::closeOutput() {
     std::lock_guard<std::mutex> lock(lifecycleMutex_);
     outputOpen_.store(false, std::memory_order_relaxed);
+    outputStream_.store(nullptr);
     if (output_) {
         output_->stop();
         output_->close();
@@ -161,10 +167,17 @@ void AudioEngine::stats(int64_t* out) {
     if (input_ && !inputLost) {
         inLatency = latencyMicros(input_);
         if (auto x = input_->getXRunCount()) lastInputXRuns_ = x.value();
+        actualInputId_ = input_->getDeviceId();
     }
     if (output_ && outputOpen) {
         outLatency = latencyMicros(output_);
+        // ponytail: routes without timestamps (earpiece) report no latency; the device buffer is a
+        // lower bound that leaves out the HAL/DSP path. Swap in OboeTester numbers per route if needed.
+        if (outLatency < 0 && sampleRate_ > 0) {
+            outLatency = static_cast<int64_t>(output_->getBufferSizeInFrames()) * 1000000 / sampleRate_;
+        }
         if (auto x = output_->getXRunCount()) lastOutputXRuns_ = x.value();
+        actualOutputId_ = output_->getDeviceId();
     }
     out[0] = inputFrames_.load(std::memory_order_relaxed);
     out[1] = outputFrames_.load(std::memory_order_relaxed);
@@ -186,6 +199,8 @@ void AudioEngine::stats(int64_t* out) {
 // that is no longer being filled would count that shutdown as monitoring gaps.
 void AudioEngine::closeAllLocked() {
     outputOpen_.store(false, std::memory_order_relaxed);
+    outputStream_.store(nullptr);
+    inputStream_.store(nullptr);
     if (output_) {
         output_->stop();
         output_->close();

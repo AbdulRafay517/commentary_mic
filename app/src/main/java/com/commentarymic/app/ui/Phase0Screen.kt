@@ -77,6 +77,7 @@ data class Phase0Actions(
     val onModeChange: (InteractionMode) -> Unit,
     val onStart: () -> Unit,
     val onStop: () -> Unit,
+    val onToggle: () -> Unit,
     val onPlay: (File) -> Unit,
 )
 
@@ -109,7 +110,7 @@ fun Phase0Screen(
                 ModeSelector(selection.mode, actions.onModeChange, unlocked)
             }
         }
-        item { TalkSwitch(ui.state, selection.mode, actions.onStart, actions.onStop) }
+        item { TalkSwitch(ui.state, selection.mode, actions) }
         item { StatusCard(ui.copy(message = ui.message ?: selection.permissionMessage)) }
         item { Text("Recordings", style = MaterialTheme.typography.titleMedium) }
         if (recordings.isEmpty()) {
@@ -178,10 +179,10 @@ private fun ModeSelector(mode: InteractionMode, onChange: (InteractionMode) -> U
 
 // The one loud element: a broadcast-style talk key that reads as "on air" across a room.
 @Composable
-private fun TalkSwitch(state: SessionState, mode: InteractionMode, onStart: () -> Unit, onStop: () -> Unit) {
+private fun TalkSwitch(state: SessionState, mode: InteractionMode, actions: Phase0Actions) {
     val isLive = state in live
     val colors = MaterialTheme.colorScheme
-    val toggle = { toggleSession(state, onStart, onStop) }
+    val toggle = actions.onToggle
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             contentAlignment = Alignment.Center,
@@ -197,7 +198,7 @@ private fun TalkSwitch(state: SessionState, mode: InteractionMode, onStart: () -
                     // Screen-reader users can't press and hold, so expose a toggle action too.
                     onClick(label = if (isLive) "Stop" else "Start") { toggle(); true }
                 }
-                .then(talkGesture(mode, onStart, onStop, toggle)),
+                .then(talkGesture(mode, actions.onStart, actions.onStop, toggle)),
         ) {
             Text(
                 talkLabel(mode, isLive),
@@ -208,12 +209,6 @@ private fun TalkSwitch(state: SessionState, mode: InteractionMode, onStart: () -
         Spacer(Modifier.height(8.dp))
         Text(stateLabel(state), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
     }
-}
-
-private fun toggleSession(state: SessionState, onStart: () -> Unit, onStop: () -> Unit) = when (state) {
-    in startable -> onStart()
-    in live -> onStop()
-    else -> Unit // stopping/finalizing: ignore taps
 }
 
 private fun talkGesture(mode: InteractionMode, onStart: () -> Unit, onStop: () -> Unit, toggle: () -> Unit): Modifier =

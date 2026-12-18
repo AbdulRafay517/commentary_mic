@@ -16,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,6 +49,26 @@ class SessionEndToEndTest {
             assertTrue("durationUs=${probe.durationUs}", probe.durationUs >= 1_500_000)
             val report = File(context.getExternalFilesDir(null), "route-report.jsonl").readLines().last()
             assertEquals("COMPLETED", JSONObject(report).getString("finalState"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // Two taps before the UI recomposes: the second must still stop the session.
+    @Test fun doubleToggleStops() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val controller = SessionController(context, scope)
+        try {
+            val input = listDevices(audio, inputs = true).first()
+            val output = listDevices(audio, inputs = false).first()
+            controller.toggle(input, output, InputPreset.VOICE_RECOGNITION)
+            controller.toggle(input, output, InputPreset.VOICE_RECOGNITION)
+            val done = withTimeoutOrNull(5_000) {
+                controller.ui.first { it.state == SessionState.COMPLETED || it.state == SessionState.FAILED }
+            }
+            assertTrue("still ${controller.ui.value.state}, stop tap lost", done != null)
         } finally {
             scope.cancel()
         }

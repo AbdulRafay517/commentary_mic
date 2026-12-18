@@ -109,12 +109,15 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
     fun selectMode(m: InteractionMode) = _selection.update { it.copy(mode = m) }
     fun setPermissionMessage(message: String?) = _selection.update { it.copy(permissionMessage = message) }
 
-    fun start() {
+    fun start() = withSelection(controller::start)
+    fun toggle() = withSelection(controller::toggle)
+
+    private fun withSelection(go: (AudioDeviceOption, AudioDeviceOption, InputPreset) -> Unit) {
         val s = _selection.value
         val input = s.input ?: return
         val output = s.output ?: return
         stopPlayback()
-        controller.start(input, output, s.preset)
+        go(input, output, s.preset)
     }
 
     fun stop() = controller.stop()
@@ -174,6 +177,7 @@ class MainActivity : ComponentActivity() {
                             onModeChange = vm::selectMode,
                             onStart = { if (hasMic()) vm.start() else permission.launch(Manifest.permission.RECORD_AUDIO) },
                             onStop = vm::stop,
+                            onToggle = { if (hasMic()) vm.toggle() else permission.launch(Manifest.permission.RECORD_AUDIO) },
                             onPlay = vm::play,
                         ),
                         modifier = Modifier.fillMaxSize().padding(padding),

@@ -24,6 +24,18 @@ class ControllerLogicTest {
     @Test fun engineInputLostFlagIsInputLost() =
         assertEquals(listOf(SessionEvent.InputLost), lossEvents(5, 7, emptySet(), statsWithFlags(1)))
 
+    private fun statsRoutedTo(actualIn: Long, actualOut: Long) =
+        EngineStats.from(LongArray(EngineStats.SIZE).also { it[7] = actualIn; it[8] = actualOut })
+
+    @Test fun outputReroutedMidSessionIsOutputLost() =
+        assertEquals(listOf(SessionEvent.OutputLost), lossEvents(5, 7, emptySet(), statsRoutedTo(5, 9)))
+
+    @Test fun inputReroutedMidSessionIsInputLost() =
+        assertEquals(listOf(SessionEvent.InputLost), lossEvents(5, 7, emptySet(), statsRoutedTo(6, 7)))
+
+    @Test fun defaultRequestIgnoresReroute() =
+        assertEquals(emptyList<SessionEvent>(), lossEvents(0, 0, emptySet(), statsRoutedTo(6, 9)))
+
     @Test fun unrelatedRemovalIsIgnored() =
         assertEquals(emptyList<SessionEvent>(), lossEvents(5, 7, setOf(99), statsWithFlags(4)))
 }

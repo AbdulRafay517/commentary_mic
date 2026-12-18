@@ -13,16 +13,25 @@ private const val MIME_AAC = MediaFormat.MIMETYPE_AUDIO_AAC
 private const val TIMEOUT_US = 10_000L
 private const val EOS_DEADLINE_MS = 5_000L
 
+/** 100 ms at 48 kHz: anything shorter is an accidental tap, not a take. */
+const val MIN_RECORDING_FRAMES = 4_800L
+
 data class EncodeResult(val framesEncoded: Long, val durationUs: Long, val bitRate: Int)
 
 data class ProbeResult(val durationUs: Long, val sampleRate: Int, val channels: Int, val mime: String)
 
 enum class RecordingStatus { COMPLETED, INCOMPLETE, FAILED }
 
-fun recordingStatus(framesEncoded: Long, overflowFrames: Long, inputLost: Boolean, error: Throwable?): RecordingStatus =
+fun recordingStatus(
+    framesEncoded: Long,
+    overflowFrames: Long,
+    inputXRuns: Long,
+    inputLost: Boolean,
+    error: Throwable?,
+): RecordingStatus =
     when {
-        error != null || framesEncoded == 0L -> RecordingStatus.FAILED
-        overflowFrames > 0 || inputLost -> RecordingStatus.INCOMPLETE
+        error != null || framesEncoded < MIN_RECORDING_FRAMES -> RecordingStatus.FAILED
+        overflowFrames > 0 || inputXRuns > 0 || inputLost -> RecordingStatus.INCOMPLETE
         else -> RecordingStatus.COMPLETED
     }
 
@@ -118,10 +127,12 @@ class AacRecorder(
             return EncodeResult(0, 0, actualBitRate)
         }
         try {
+            val deadline = System.currentTimeMillis() + EOS_DEADLINE_MS
             var index: Int
             do {
                 index = codec.dequeueInputBuffer(TIMEOUT_US)
                 if (index < 0) drain(endOfStream = false)
+                check(index >= 0 || System.currentTimeMillis() < deadline) { "AAC encoder accepted no end-of-stream buffer" }
             } while (index < 0)
             codec.queueInputBuffer(index, 0, 0, presentationUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drain(endOfStream = true)

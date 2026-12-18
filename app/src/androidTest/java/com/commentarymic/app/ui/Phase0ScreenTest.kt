@@ -7,9 +7,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.commentarymic.app.audio.AudioDeviceOption
 import com.commentarymic.app.session.SessionState
@@ -28,7 +25,7 @@ class Phase0ScreenTest {
     private val calls = mutableListOf<String>()
     private val actions = Phase0Actions(
         onSelectInput = {}, onSelectOutput = {}, onSelectPreset = {}, onModeChange = {},
-        onStart = { calls += "start" }, onStop = { calls += "stop" }, onPlay = {},
+        onStart = { calls += "start" }, onStop = { calls += "stop" }, onToggle = { calls += "toggle" }, onPlay = {},
     )
 
     private fun selection(mode: InteractionMode) = Selection(
@@ -56,16 +53,12 @@ class Phase0ScreenTest {
         rule.onNodeWithText("Output disconnected — recording continues, monitoring stopped").assertExists()
     }
 
-    @Test fun toggleModeTapCallsStartThenStop() {
-        var state by mutableStateOf(SessionState.IDLE)
-        rule.setContent {
-            Phase0Screen(ui = SessionUi(state = state), selection = selection(InteractionMode.TOGGLE), actions = actions)
-        }
+    // The start-or-stop decision belongs to the controller; the screen must not read stale state.
+    @Test fun toggleModeTapsAlwaysToggle() {
+        show(SessionState.IDLE, InteractionMode.TOGGLE)
         rule.onNodeWithTag("mic-button").performClick()
-        state = SessionState.ACTIVE
-        rule.waitForIdle()
         rule.onNodeWithTag("mic-button").performClick()
-        assertEquals(listOf("start", "stop"), calls)
+        assertEquals(listOf("toggle", "toggle"), calls)
     }
 
     @Test fun holdSurvivesFingerDriftInScrollableList() {

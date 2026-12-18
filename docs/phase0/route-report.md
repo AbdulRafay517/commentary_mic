@@ -64,5 +64,8 @@ Call-style input delivers much larger callbacks than the output (about 23 ms aga
 - **Playback cushion:** target = input burst + output burst; max = target + 2 × the larger burst; prime before playing and re-prime after an underrun. The output buffer stays at 2 × output burst.
 - **Shutdown order:** stop the output before the input.
 - **Preset default:** Light (VOICE_RECOGNITION). It has the lowest latency with no starvation. Call-style adds about 20 ms of input latency.
-- **Output latency:** when the earpiece reports no timestamps, fall back to buffer size plus queue (deferred minor).
+- **Output latency:** an open output with no timestamps reports its device buffer as a lower bound; the playback queue is added separately in the estimate. A later 300 ms earpiece test did report timestamps, so the null seen once is intermittent. Use OboeTester round-trip numbers per route as the reference.
+- **Minimum take:** takes shorter than 100 ms are FAILED and deleted ("Recording too short"). A toggle double-tap still records about 200 ms, because stopping the input takes that long, so it is kept.
+- **Recording status:** input xruns make a take INCOMPLETE, the same as ring overflow.
+- **Mid-session reroute:** if Android moves a stream to a device other than the selected one, that side is treated as lost (no fallback route).
 - **Record ring:** the 2 s ring had zero overflow over 30 min. Its peak fill level was not logged; add that metric in Phase 1 before resizing.

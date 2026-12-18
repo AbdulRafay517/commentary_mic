@@ -54,12 +54,20 @@ fun verifyRoute(requestedIn: Int, requestedOut: Int, actualIn: Int, actualOut: I
     return if (inputOk && outputOk) RouteCheck.Verified else RouteCheck.Mismatch(inputOk, outputOk)
 }
 
-/** Input loss wins over output loss. Reconnects are not events, so nothing ever resumes. */
+/**
+ * Input loss wins over output loss. Reconnects are not events, so nothing ever resumes.
+ * A stream that Android moved to another device counts as lost too (FR-11: never another route).
+ */
 fun lossEvents(selectedIn: Int, selectedOut: Int, removedIds: Set<Int>, stats: EngineStats?): List<SessionEvent> = when {
-    selectedIn in removedIds || stats?.inputLost == true -> listOf(SessionEvent.InputLost)
-    selectedOut in removedIds || stats?.outputLost == true -> listOf(SessionEvent.OutputLost)
+    selectedIn in removedIds || stats?.inputLost == true || rerouted(selectedIn, stats?.actualInputId) ->
+        listOf(SessionEvent.InputLost)
+    selectedOut in removedIds || stats?.outputLost == true || rerouted(selectedOut, stats?.actualOutputId) ->
+        listOf(SessionEvent.OutputLost)
     else -> emptyList()
 }
+
+private fun rerouted(selected: Int, actual: Int?): Boolean =
+    selected != 0 && actual != null && actual > 0 && actual != selected
 
 /** A FAILED take is deleted, never offered as the last recording. */
 fun publishableRecording(status: RecordingStatus, file: File?): File? =
@@ -111,6 +119,13 @@ class SessionController(private val context: Context, private val scope: Corouti
 
     fun stop() {
         scope.launch(confined) { if (dispatch(SessionEvent.StopRequested)) finishSession() }
+    }
+
+    /** Decided on the confined thread, not from the UI's last frame, so a fast double tap still stops. */
+    fun toggle(input: AudioDeviceOption, output: AudioDeviceOption, preset: InputPreset) {
+        scope.launch(confined) {
+            if (dispatch(SessionEvent.StopRequested)) finishSession() else doStart(input, output, preset)
+        }
     }
 
     private fun dispatch(event: SessionEvent): Boolean {
@@ -229,16 +244,21 @@ class SessionController(private val context: Context, private val scope: Corouti
         rec?.thread?.join()
         val frames = rec?.result?.framesEncoded ?: 0L
         val error = rec?.error
-        val status = recordingStatus(frames, finalStats.recordOverflowFrames, passedInputLost, error)
+        val status = recordingStatus(frames, finalStats.recordOverflowFrames, finalStats.inputXRuns, passedInputLost, error)
+        val file = rec?.file
+        // A too-short take is finished but still FAILED: delete it like the other failures.
+        if (status == RecordingStatus.FAILED && file != null && !file.delete() && file.exists()) {
+            Log.e(TAG, "could not delete failed take ${file.name}")
+        }
         val event = if (status == RecordingStatus.FAILED) SessionEvent.FinalizeFailed else SessionEvent.Finalized
 
         val message = when {
             status == RecordingStatus.FAILED && error == null -> "Recording too short — nothing was saved"
             status == RecordingStatus.FAILED -> "Recording failed: ${error?.message}"
-            finalStats.recordOverflowFrames > 0 -> "Recording incomplete — audio was dropped"
+            finalStats.recordOverflowFrames > 0 || finalStats.inputXRuns > 0 -> "Recording incomplete — audio was dropped"
             else -> _ui.value.message
         }
-        val saved = publishableRecording(status, rec?.file)
+        val saved = publishableRecording(status, file)
         val final = reduce(_ui.value.state, event)
         _ui.update { it.copy(stats = finalStats) }
         appendReport(final, status, saved)
