@@ -15,14 +15,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -41,9 +34,11 @@ import com.commentarymic.app.audio.availableEffects
 import com.commentarymic.app.data.settings.AppSettings
 import com.commentarymic.app.platform.folderName
 import com.commentarymic.app.platform.shareIntent
+import com.commentarymic.app.platform.shareSessionReport
 import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.ui.AppShell
+import com.commentarymic.app.ui.diagnostics.DiagnosticsScreen
 import com.commentarymic.app.ui.live.LiveActions
 import com.commentarymic.app.ui.live.LiveScreen
 import com.commentarymic.app.ui.live.LiveViewModel
@@ -59,6 +54,7 @@ import com.commentarymic.app.ui.theme.CommentaryMicTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
+private const val RECENT_SESSIONS = 50
 private const val MIC_REQUIRED = "Microphone permission is required to start a session."
 
 private val busyStates = setOf(
@@ -195,7 +191,20 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
             },
-            diagnostics = { back -> InterimScreen("Diagnostics", "Back", back) },
+            diagnostics = { back ->
+                val recent by remember { graph.db.sessions().observeRecent(RECENT_SESSIONS) }.collectAsStateWithLifecycle(emptyList())
+                DiagnosticsScreen(
+                    ui = live.ui,
+                    recent = recent,
+                    onShare = {
+                        lifecycleScope.launch {
+                            val report = shareSessionReport(context, graph.db.sessions().all())
+                            startActivity(Intent.createChooser(report, null))
+                        }
+                    },
+                    back = back,
+                )
+            },
         )
     }
 
@@ -226,14 +235,5 @@ class MainActivity : ComponentActivity() {
                     }
             }
         }
-    }
-}
-
-// ponytail: stands in for the diagnostics screen Task 16 builds.
-@Composable
-private fun InterimScreen(title: String, action: String?, onAction: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        if (action != null) Button(onClick = onAction) { Text(action) }
     }
 }

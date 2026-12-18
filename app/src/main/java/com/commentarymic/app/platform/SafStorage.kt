@@ -7,6 +7,8 @@ import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.commentarymic.app.data.db.RecordingEntity
+import com.commentarymic.app.data.db.SessionEntity
+import com.commentarymic.app.data.db.sessionToJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -95,3 +97,13 @@ private fun documentName(context: Context, uri: Uri): String? = runCatching {
     context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
         ?.use { if (it.moveToFirst()) it.getString(0) else null }
 }.getOrNull()
+
+/** NFR-08: the report stays on the phone until the user picks where to send it. */
+suspend fun shareSessionReport(context: Context, sessions: List<SessionEntity>): Intent = withContext(Dispatchers.IO) {
+    val file = File(context.cacheDir, "session-report.jsonl")
+    file.writeText(sessions.joinToString("\n", postfix = "\n") { sessionToJson(it).toString() })
+    Intent(Intent.ACTION_SEND)
+        .setType("application/jsonl")
+        .putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(context, "${context.packageName}.files", file))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
