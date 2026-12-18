@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
                         onStart = { withMic(vm::start) },
                         onStop = vm::stop,
                         onToggle = { withMic(vm::toggle) },
-                        onInvalid = {},
+                        onInvalid = vm::invalid,
                     ),
                     modifier = Modifier.fillMaxSize(),
                 )

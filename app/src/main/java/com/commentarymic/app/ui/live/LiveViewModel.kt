@@ -13,6 +13,7 @@ import com.commentarymic.app.data.settings.AppSettings
 import com.commentarymic.app.data.settings.key
 import com.commentarymic.app.data.settings.matchDevice
 import com.commentarymic.app.graph
+import com.commentarymic.app.haptics.HapticEvent
 import com.commentarymic.app.platform.persistFolder
 import com.commentarymic.app.service.SessionService
 import com.commentarymic.app.session.InteractionMode
@@ -48,10 +49,11 @@ fun pickDevice(saved: AudioDeviceOption?, savedKeyExists: Boolean, options: List
 
 class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    val controller = app.graph.controller
-    private val settings = app.graph.settings
-    private val sessions = app.graph.db.sessions()
-    private val store = app.graph.store
+    private val graph = app.graph
+    val controller = graph.controller
+    private val settings = graph.settings
+    private val sessions = graph.db.sessions()
+    private val store = graph.store
     private var saved = AppSettings()
     private val picks = MutableStateFlow(Picks())
 
@@ -133,6 +135,9 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() = controller.stop()
+
+    /** A tap that cannot start anything (a device is missing) still answers, with a warning buzz. */
+    fun invalid() = graph.playIfEnabled(HapticEvent.INVALID_OPERATION)
 
     fun finishOnboarding() = persist { it.copy(onboardingDone = true) }
 

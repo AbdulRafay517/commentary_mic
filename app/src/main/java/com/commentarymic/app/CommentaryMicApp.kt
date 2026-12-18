@@ -12,6 +12,7 @@ class CommentaryMicApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        graph.startHapticFeedback()
         graph.appScope.launch {
             try {
                 val report = recoverInterrupted(graph.db.recordings(), graph.store)
