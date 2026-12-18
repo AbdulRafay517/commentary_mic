@@ -101,6 +101,11 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.update(transform) }
     }
 
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = persist(transform)
+
+    val rawSupported: Boolean =
+        audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+
     fun selectInput(d: AudioDeviceOption) {
         picks.update { it.copy(input = d) }
         persist { it.copy(preferredInput = d.key()) }

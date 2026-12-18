@@ -29,6 +29,13 @@ fun requestedEffects(config: ProcessingConfig): Set<Effect> = buildSet {
     if (config.autoGain) add(Effect.AUTO_GAIN)
 }
 
+/** What the device can actually apply; Settings disables the rest instead of letting them silently do nothing. */
+fun availableEffects(): Set<Effect> = buildSet {
+    if (NoiseSuppressor.isAvailable()) add(Effect.NOISE_SUPPRESSION)
+    if (AcousticEchoCanceler.isAvailable()) add(Effect.ECHO_CANCELLATION)
+    if (AutomaticGainControl.isAvailable()) add(Effect.AUTO_GAIN)
+}
+
 class InputEffects private constructor(private val effects: Map<Effect, AudioEffect>) {
     val applied: Set<Effect> get() = effects.keys
 

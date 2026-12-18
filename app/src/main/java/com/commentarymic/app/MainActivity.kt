@@ -37,6 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.commentarymic.app.audio.availableEffects
 import com.commentarymic.app.data.settings.AppSettings
 import com.commentarymic.app.platform.folderName
 import com.commentarymic.app.platform.shareIntent
@@ -52,6 +53,8 @@ import com.commentarymic.app.ui.onboarding.OnboardingState
 import com.commentarymic.app.ui.recordings.RecordingsActions
 import com.commentarymic.app.ui.recordings.RecordingsScreen
 import com.commentarymic.app.ui.recordings.RecordingsViewModel
+import com.commentarymic.app.ui.settings.SettingsActions
+import com.commentarymic.app.ui.settings.SettingsScreen
 import com.commentarymic.app.ui.theme.CommentaryMicTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -108,12 +111,13 @@ class MainActivity : ComponentActivity() {
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             uri?.let(vm::saveFolder)
         }
+        val folderLabel = remember(settings.folderUri) { settings.folderUri?.let { folderName(context, it.toUri()) } }
+        val effects = remember { availableEffects() }
         val withMic = { go: () -> Unit -> if (grants.value.first) go() else permission.launch(Manifest.permission.RECORD_AUDIO) }
         AppShell(
             settings = settings,
             onboarding = {
                 val (mic, notify) = grants.value
-                val folderLabel = remember(settings.folderUri) { settings.folderUri?.let { folderName(context, it.toUri()) } }
                 OnboardingScreen(
                     state = OnboardingState(
                         micGranted = mic, micDenied = micAsked.value && !mic, notificationsGranted = notify,
@@ -176,7 +180,21 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
             },
-            settingsScreen = { openDiagnostics -> InterimScreen("Settings", "Diagnostics", openDiagnostics) },
+            settingsScreen = { openDiagnostics ->
+                SettingsScreen(
+                    settings = settings,
+                    folderName = folderLabel,
+                    effectAvailability = effects,
+                    rawSupported = vm.rawSupported,
+                    live = live.ui.state in busyStates,
+                    actions = SettingsActions(
+                        update = vm::updateSettings,
+                        setGain = { db -> vm.updateSettings { it.copy(processing = it.processing.copy(gainDb = db)) } },
+                        changeFolder = { folder.launch(null) },
+                        openDiagnostics = openDiagnostics,
+                    ),
+                )
+            },
             diagnostics = { back -> InterimScreen("Diagnostics", "Back", back) },
         )
     }
@@ -211,7 +229,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// ponytail: stands in for the screens Tasks 14 and 16 build.
+// ponytail: stands in for the diagnostics screen Task 16 builds.
 @Composable
 private fun InterimScreen(title: String, action: String?, onAction: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
