@@ -1,6 +1,7 @@
 package com.commentarymic.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -38,6 +40,8 @@ import com.commentarymic.app.ui.live.LiveActions
 import com.commentarymic.app.ui.live.LiveScreen
 import com.commentarymic.app.ui.live.LiveState
 import com.commentarymic.app.ui.live.PairHistory
+import com.commentarymic.app.ui.recordings.RecordingsActions
+import com.commentarymic.app.ui.recordings.RecordingsScreen
 import com.commentarymic.app.ui.settings.SettingsActions
 import com.commentarymic.app.ui.settings.SettingsScreen
 import com.commentarymic.app.ui.theme.CommentaryMicTheme
@@ -61,12 +65,13 @@ class AppShellTest {
         settingsScreen: @Composable (Dp, () -> Unit) -> Unit = { _, openDiagnostics ->
             Button(onClick = openDiagnostics, modifier = Modifier.testTag("settings")) { Text("Open diagnostics") }
         },
+        recordings: @Composable (Dp) -> Unit = { Text("Recordings screen", Modifier.testTag("recordings")) },
     ) = rule.setContent {
         AppShell(
             settings = AppSettings(onboardingDone = done),
             onboarding = { Box(Modifier.testTag("onboarding")) },
             live = live,
-            recordings = { Text("Recordings screen", Modifier.testTag("recordings")) },
+            recordings = recordings,
             settingsScreen = settingsScreen,
             diagnostics = { back -> Button(onClick = back, modifier = Modifier.testTag("diagnostics")) { Text("Back") } },
             swipeEnabled = swipeEnabled,
@@ -97,6 +102,41 @@ class AppShellTest {
         rule.onNodeWithTag("recordings").assertIsDisplayed()
         rule.onNodeWithText("Recordings").assertIsSelected()
         rule.onNodeWithTag("live").assertDoesNotExist()
+    }
+
+    @Test fun tappingRecordingsAndSettingsTabsSlidesBothPages() {
+        show(
+            recordings = { inset ->
+                RecordingsScreen(
+                    items = emptyList(),
+                    player = null,
+                    actions = RecordingsActions({}, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}),
+                    modifier = Modifier.fillMaxSize().testTag("recordings-page"),
+                    bottomInset = inset,
+                )
+            },
+            settingsScreen = { inset, openDiagnostics ->
+                SettingsScreen(
+                    AppSettings(), null, Effect.entries.toSet(), rawSupported = true, live = false,
+                    actions = SettingsActions({}, {}, {}, openDiagnostics),
+                    bottomInset = inset,
+                )
+            },
+        )
+        rule.onNodeWithText("Recordings").performClick()
+
+        for (tab in listOf("Settings", "Recordings")) {
+            rule.mainClock.autoAdvance = false
+            try {
+                rule.onNodeWithText(tab).performTouchInput { click() }
+                rule.mainClock.advanceTimeBy(128)
+                rule.onNodeWithTag("recordings-page").assertIsDisplayed()
+                rule.onNodeWithTag("settings-list").assertIsDisplayed()
+            } finally {
+                rule.mainClock.autoAdvance = true
+            }
+            rule.onNodeWithText(tab).assertIsSelected()
+        }
     }
 
     @Test fun swipeChangesPageBothWays() {

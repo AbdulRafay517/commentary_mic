@@ -2,6 +2,7 @@ package com.commentarymic.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +79,7 @@ enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
 
 private val BarHeight = 64.dp
 private val BarMargin = 12.dp
+private const val TabTransitionMillis = 320
 
 // ponytail: three tabs and one overlay need no navigation library; add one when deep links arrive.
 /**
@@ -143,7 +145,11 @@ fun AppShell(
             pager = pager,
             backdrop = backdrop,
             // The system "remove animations" setting zeroes Compose's motion scale, which makes this a jump.
-            onSelect = { scope.launch { pager.animateScrollToPage(it.ordinal) } },
+            onSelect = { tab ->
+                scope.launch {
+                    pager.animateScrollToPage(tab.ordinal, animationSpec = tween(TabTransitionMillis))
+                }
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
