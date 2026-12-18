@@ -25,7 +25,7 @@ class Phase0ScreenTest {
     private val speaker = AudioDeviceOption(2, 2, "Built-in speaker", isInput = false)
     private val calls = mutableListOf<String>()
     private val actions = Phase0Actions(
-        onSelectInput = {}, onSelectOutput = {}, onSelectPreset = {}, onModeChange = {},
+        onSelectInput = {}, onSelectOutput = {}, onModeChange = {},
         onStart = { calls += "start" }, onStop = { calls += "stop" }, onToggle = { calls += "toggle" }, onPlay = {},
     )
 

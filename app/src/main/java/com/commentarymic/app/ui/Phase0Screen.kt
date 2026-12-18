@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.commentarymic.app.audio.AudioDeviceOption
-import com.commentarymic.app.audio.InputPreset
 import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.session.RouteCheck
 import com.commentarymic.app.session.SessionState
@@ -64,7 +63,6 @@ data class Selection(
     val outputs: List<AudioDeviceOption> = emptyList(),
     val input: AudioDeviceOption? = null,
     val output: AudioDeviceOption? = null,
-    val preset: InputPreset = InputPreset.VOICE_RECOGNITION,
     val mode: InteractionMode = InteractionMode.HOLD,
     val recordings: List<RecordingItem> = emptyList(),
     val permissionMessage: String? = null,
@@ -73,7 +71,6 @@ data class Selection(
 data class Phase0Actions(
     val onSelectInput: (AudioDeviceOption) -> Unit,
     val onSelectOutput: (AudioDeviceOption) -> Unit,
-    val onSelectPreset: (InputPreset) -> Unit,
     val onModeChange: (InteractionMode) -> Unit,
     val onStart: () -> Unit,
     val onStop: () -> Unit,
@@ -105,8 +102,6 @@ fun Phase0Screen(
                     actions.onSelectInput, unlocked, "input-picker")
                 Picker("Speaker", selection.output?.label ?: "No output available", selection.outputs, { it.label },
                     actions.onSelectOutput, unlocked, "output-picker")
-                Picker("Processing", presetLabel(selection.preset), InputPreset.entries, ::presetLabel,
-                    actions.onSelectPreset, unlocked, "preset-picker")
                 ModeSelector(selection.mode, actions.onModeChange, unlocked)
             }
         }
@@ -296,13 +291,6 @@ private fun routeLabel(route: RouteCheck?): String = when (route) {
     is RouteCheck.Mismatch -> "Mismatch"
 }
 
-private fun presetLabel(preset: InputPreset): String = when (preset) {
-    InputPreset.VOICE_RECOGNITION -> "Light (voice recognition)"
-    InputPreset.UNPROCESSED -> "Raw (unprocessed)"
-    InputPreset.VOICE_COMMUNICATION -> "Call-style (echo + noise + gain)"
-    InputPreset.CAMCORDER -> "Camcorder"
-    InputPreset.GENERIC -> "Generic"
-}
 
 private fun formatDuration(ms: Long): String {
     val totalSeconds = ms / 1000

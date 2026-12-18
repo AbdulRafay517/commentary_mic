@@ -9,18 +9,18 @@ import android.util.Log
 import com.commentarymic.app.audio.AudioDeviceOption
 import com.commentarymic.app.audio.EngineStats
 import com.commentarymic.app.audio.InputEffects
-import com.commentarymic.app.audio.InputPreset
 import com.commentarymic.app.audio.NativeEngine
 import com.commentarymic.app.audio.ProcessingConfig
+import com.commentarymic.app.audio.inputPresetFor
 import com.commentarymic.app.audio.needsSession
 import com.commentarymic.app.audio.removedDeviceIds
-import com.commentarymic.app.diagnostics.RouteReport
+import com.commentarymic.app.data.db.SessionDao
+import com.commentarymic.app.data.db.SessionEntity
 import com.commentarymic.app.recording.AacRecorder
 import com.commentarymic.app.recording.EncodeResult
 import com.commentarymic.app.recording.RECORDING_CHUNK_FRAMES
 import com.commentarymic.app.recording.RecordingStatus
 import com.commentarymic.app.recording.floatToPcm16
-import com.commentarymic.app.recording.probeM4a
 import com.commentarymic.app.recording.recordingStatus
 import com.commentarymic.app.recording.runRecordingLoop
 import kotlinx.coroutines.CoroutineScope
@@ -33,12 +33,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "SessionController"
@@ -80,6 +79,14 @@ fun publishableRecording(status: RecordingStatus, file: File?): File? =
 /** While live, the recorder thread only exits on failure (NFR-03: surface it, don't keep "recording"). */
 fun recorderDied(error: Throwable?, threadAlive: Boolean): Boolean = error != null || !threadAlive
 
+data class SessionRequest(
+    val input: AudioDeviceOption,
+    val output: AudioDeviceOption,
+    val processing: ProcessingConfig,
+    val mode: InteractionMode,
+    val bitrate: Int,
+)
+
 data class SessionUi(
     val state: SessionState = SessionState.IDLE,
     val input: AudioDeviceOption? = null,
@@ -90,23 +97,29 @@ data class SessionUi(
     val message: String? = null,
     val lastRecording: File? = null,
     val lastStatus: RecordingStatus? = null,
+    val activeSinceWall: Long? = null,
+    val sessionId: String? = null,
+    val mode: InteractionMode = InteractionMode.HOLD,
 )
 
-private class Recording(val file: File, val recorder: AacRecorder) {
+private class Recording(val id: String, val file: File, val recorder: AacRecorder) {
     val stop = AtomicBoolean(false)
     @Volatile var result: EncodeResult? = null
     @Volatile var error: Throwable? = null
     lateinit var thread: Thread
 }
 
-class SessionController(private val context: Context, private val scope: CoroutineScope) {
+class SessionController(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val sessions: SessionDao,
+) {
     // Every mutation runs on this one thread, so start/stop/poll never interleave.
     private val confined = Dispatchers.Default.limitedParallelism(1)
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val _ui = MutableStateFlow(SessionUi())
     val ui: StateFlow<SessionUi> = _ui.asStateFlow()
 
-    private var preset = InputPreset.VOICE_RECOGNITION
     private var effects: InputEffects? = null
     private var appliedEffects: Set<String> = emptySet()
     private var startedAtWall = 0L
@@ -119,13 +132,8 @@ class SessionController(private val context: Context, private val scope: Corouti
     private var removedJob: Job? = null
     private var recording: Recording? = null
 
-    fun start(
-        input: AudioDeviceOption,
-        output: AudioDeviceOption,
-        preset: InputPreset,
-        processing: ProcessingConfig = ProcessingConfig(),
-    ) {
-        scope.launch(confined) { doStart(input, output, preset, processing) }
+    fun start(request: SessionRequest) {
+        scope.launch(confined) { doStart(request) }
     }
 
     fun stop() {
@@ -133,14 +141,9 @@ class SessionController(private val context: Context, private val scope: Corouti
     }
 
     /** Decided on the confined thread, not from the UI's last frame, so a fast double tap still stops. */
-    fun toggle(
-        input: AudioDeviceOption,
-        output: AudioDeviceOption,
-        preset: InputPreset,
-        processing: ProcessingConfig = ProcessingConfig(),
-    ) {
+    fun toggle(request: SessionRequest) {
         scope.launch(confined) {
-            if (dispatch(SessionEvent.StopRequested)) finishSession() else doStart(input, output, preset, processing)
+            if (dispatch(SessionEvent.StopRequested)) finishSession() else doStart(request)
         }
     }
 
@@ -151,14 +154,9 @@ class SessionController(private val context: Context, private val scope: Corouti
         return after != before
     }
 
-    private fun doStart(
-        input: AudioDeviceOption,
-        output: AudioDeviceOption,
-        preset: InputPreset,
-        processing: ProcessingConfig,
-    ) {
+    private suspend fun doStart(request: SessionRequest) {
         if (!dispatch(SessionEvent.StartRequested)) return
-        this.preset = preset
+        val (input, output, processing) = request
         appliedEffects = emptySet()
         startedAtWall = System.currentTimeMillis()
         outputLostAt = null
@@ -168,10 +166,14 @@ class SessionController(private val context: Context, private val scope: Corouti
         removedIds.clear()
         recording = null
         _ui.update {
-            it.copy(input = input, output = output, route = null, stats = null, elapsedMs = 0, message = null, lastStatus = null)
+            it.copy(
+                input = input, output = output, route = null, stats = null, elapsedMs = 0, message = null,
+                lastStatus = null, activeSinceWall = null, sessionId = UUID.randomUUID().toString(), mode = request.mode,
+            )
         }
 
         NativeEngine.nativeSetGainDb(processing.gainDb)
+        val preset = inputPresetFor(processing, unprocessedSupported())
         val code = NativeEngine.nativeStart(input.id, output.id, preset.oboe, needsSession(processing))
         if (code != 0) return failSetup("Could not open the selected audio devices (Oboe error $code)")
 
@@ -186,22 +188,26 @@ class SessionController(private val context: Context, private val scope: Corouti
         effects = InputEffects.attach(NativeEngine.nativeInputSessionId(), processing).also {
             appliedEffects = it.applied.mapTo(sortedSetOf()) { e -> e.name }
         }
-        recording = startRecording()
+        recording = startRecording(request.bitrate)
         dispatch(SessionEvent.StreamsReady)
         activeSince = SystemClock.elapsedRealtime()
+        _ui.update { it.copy(activeSinceWall = System.currentTimeMillis()) }
         removedJob = scope.launch(confined) { removedDeviceIds(audioManager).collect { removedIds += it } }
         scope.launch(confined) { pollWhileLive() }
     }
 
-    private fun failSetup(message: String) {
+    private fun unprocessedSupported(): Boolean =
+        audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+
+    private suspend fun failSetup(message: String) {
         val final = reduce(_ui.value.state, SessionEvent.SetupFailed)
-        appendReport(final, null, null)
+        persistSession(final, null)
         _ui.update { it.copy(state = final, message = message) }
     }
 
-    private fun startRecording(): Recording {
+    private fun startRecording(bitrate: Int): Recording {
         val file = newRecordingFile()
-        val rec = Recording(file, AacRecorder(file, 48_000))
+        val rec = Recording(UUID.randomUUID().toString(), file, AacRecorder(file, 48_000, requestedBitRate = bitrate))
         rec.thread = Thread({ recordOn(rec) }, "cm-recorder").apply { start() }
         return rec
     }
@@ -236,7 +242,7 @@ class SessionController(private val context: Context, private val scope: Corouti
             lastLiveStats = stats
             _ui.update { it.copy(stats = stats, elapsedMs = SystemClock.elapsedRealtime() - activeSince) }
             val ui = _ui.value
-            lossEvents(ui.input?.id ?: 0, ui.output?.id ?: 0, removedIds, stats).forEach(::handleLoss)
+            lossEvents(ui.input?.id ?: 0, ui.output?.id ?: 0, removedIds, stats).forEach { handleLoss(it) }
             val rec = recording
             if (rec != null && recorderDied(rec.error, rec.thread.isAlive) && dispatch(SessionEvent.StopRequested)) {
                 finishSession()
@@ -244,7 +250,7 @@ class SessionController(private val context: Context, private val scope: Corouti
         }
     }
 
-    private fun handleLoss(event: SessionEvent) {
+    private suspend fun handleLoss(event: SessionEvent) {
         if (!dispatch(event)) return
         if (event == SessionEvent.OutputLost) {
             // Close explicitly too: some routes reroute instead of disconnecting the stream.
@@ -259,7 +265,7 @@ class SessionController(private val context: Context, private val scope: Corouti
         }
     }
 
-    private fun finishSession() {
+    private suspend fun finishSession() {
         removedJob?.cancel()
         NativeEngine.nativeStop()
         effects?.release()
@@ -289,9 +295,9 @@ class SessionController(private val context: Context, private val scope: Corouti
         val saved = publishableRecording(status, file)
         val final = reduce(_ui.value.state, event)
         _ui.update { it.copy(stats = finalStats) }
-        appendReport(final, status, saved)
+        persistSession(final, rec?.id?.takeIf { saved != null })
         // Publish the end state last and in one update: observers of COMPLETED/FAILED always
-        // find its recording, status and route-report line already in place.
+        // find its recording, status and session row already in place.
         _ui.update { it.copy(state = final, message = message, lastRecording = saved, lastStatus = status) }
     }
 
@@ -306,45 +312,38 @@ class SessionController(private val context: Context, private val scope: Corouti
             .first { !it.exists() }
     }
 
-    private fun appendReport(finalState: SessionState, status: RecordingStatus?, file: File?) {
+    private suspend fun persistSession(finalState: SessionState, recordingId: String?) {
         val ui = _ui.value
         val live = lastLiveStats ?: ui.stats
         val counters = ui.stats
-        val probe = file?.let(::probeM4a)
-        val line = JSONObject()
-            .put("startedAt", startedAtWall)
-            .put("endedAt", System.currentTimeMillis())
-            .put("inputType", ui.input?.type)
-            .put("inputLabel", ui.input?.label)
-            .put("outputType", ui.output?.type)
-            .put("outputLabel", ui.output?.label)
-            .put("requestedInputId", ui.input?.id)
-            .put("requestedOutputId", ui.output?.id)
-            .put("actualInputId", counters?.actualInputId)
-            .put("actualOutputId", counters?.actualOutputId)
-            .put("route", ui.route?.toString() ?: JSONObject.NULL)
-            .put("preset", preset.name)
-            .put("appliedEffects", JSONArray(appliedEffects))
-            .put("sampleRate", counters?.sampleRate)
-            .put("inputLatencyMs", live?.inputLatencyMs ?: JSONObject.NULL)
-            .put("outputLatencyMs", live?.outputLatencyMs ?: JSONObject.NULL)
-            .put("estimatedLatencyMs", live?.estimatedLatencyMs ?: JSONObject.NULL)
-            .put("underrunFrames", counters?.underrunFrames)
-            .put("trimmedFrames", counters?.trimmedFrames)
-            .put("recordOverflowFrames", counters?.recordOverflowFrames)
-            .put("inputXRuns", live?.inputXRuns)
-            .put("outputXRuns", live?.outputXRuns)
-            .put("outputLostAt", outputLostAt ?: JSONObject.NULL)
-            .put("inputLostAt", inputLostAt ?: JSONObject.NULL)
-            .put("finalState", finalState.name)
-            .put("recordingStatus", status?.name ?: JSONObject.NULL)
-            .put("file", file?.name ?: JSONObject.NULL)
-            .put("probeDurationMs", probe?.durationUs?.div(1000) ?: JSONObject.NULL)
-            .put("bitRate", recording?.recorder?.actualBitRate ?: JSONObject.NULL)
+        val row = SessionEntity(
+            id = ui.sessionId ?: UUID.randomUUID().toString(),
+            startedAt = startedAtWall,
+            endedAt = System.currentTimeMillis(),
+            inputType = ui.input?.type ?: 0,
+            inputName = ui.input?.productName.orEmpty(),
+            outputType = ui.output?.type ?: 0,
+            outputName = ui.output?.productName.orEmpty(),
+            interactionMode = ui.mode.name,
+            finalState = finalState.name,
+            route = ui.route?.toString(),
+            outputLostAt = outputLostAt,
+            inputLostAt = inputLostAt,
+            recordingId = recordingId,
+            estimatedLatencyMs = live?.estimatedLatencyMs,
+            underrunFrames = counters?.underrunFrames ?: 0,
+            trimmedFrames = counters?.trimmedFrames ?: 0,
+            recordOverflowFrames = counters?.recordOverflowFrames ?: 0,
+            recordRingPeakFrames = counters?.recordRingPeakFrames ?: 0,
+            inputXRuns = live?.inputXRuns ?: 0,
+            appliedEffects = appliedEffects.joinToString(","),
+            startupMs = null,
+            finalizeMs = null,
+        )
         try {
-            RouteReport.append(checkNotNull(context.getExternalFilesDir(null)), line)
+            sessions.upsert(row)
         } catch (e: Exception) {
-            Log.e(TAG, "route report write failed", e)
+            Log.e(TAG, "session history write failed", e)
         }
     }
 }

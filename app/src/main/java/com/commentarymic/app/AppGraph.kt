@@ -13,5 +13,5 @@ class AppGraph(app: Application) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val db by lazy { buildDatabase(app) }
     val settings by lazy { settingsRepository(app) }
-    val controller by lazy { SessionController(app, appScope) }
+    val controller by lazy { SessionController(app, appScope, db.sessions()) }
 }

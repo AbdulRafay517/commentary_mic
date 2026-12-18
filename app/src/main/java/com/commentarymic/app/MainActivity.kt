@@ -34,13 +34,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.commentarymic.app.audio.AudioDeviceOption
-import com.commentarymic.app.audio.InputPreset
 import com.commentarymic.app.audio.deviceChanges
 import com.commentarymic.app.audio.listDevices
 import com.commentarymic.app.data.settings.AppSettings
 import com.commentarymic.app.data.settings.key
 import com.commentarymic.app.data.settings.matchDevice
 import com.commentarymic.app.recording.probeM4a
+import com.commentarymic.app.session.SessionRequest
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.ui.Phase0Actions
@@ -124,7 +124,6 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
         persist { it.copy(preferredOutput = d.key()) }
     }
 
-    fun selectPreset(p: InputPreset) = _selection.update { it.copy(preset = p) }
     fun selectMode(m: InteractionMode) {
         _selection.update { it.copy(mode = m) }
         persist { it.copy(interactionMode = m) }
@@ -132,15 +131,15 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPermissionMessage(message: String?) = _selection.update { it.copy(permissionMessage = message) }
 
-    fun start() = withSelection { i, o, p -> controller.start(i, o, p, saved.processing) }
-    fun toggle() = withSelection { i, o, p -> controller.toggle(i, o, p, saved.processing) }
+    fun start() = withRequest(controller::start)
+    fun toggle() = withRequest(controller::toggle)
 
-    private fun withSelection(go: (AudioDeviceOption, AudioDeviceOption, InputPreset) -> Unit) {
+    private fun withRequest(go: (SessionRequest) -> Unit) {
         val s = _selection.value
         val input = s.input ?: return
         val output = s.output ?: return
         stopPlayback()
-        go(input, output, s.preset)
+        go(SessionRequest(input, output, saved.processing, s.mode, saved.bitrate))
     }
 
     fun stop() = controller.stop()
@@ -194,7 +193,6 @@ class MainActivity : ComponentActivity() {
                         actions = Phase0Actions(
                             onSelectInput = vm::selectInput,
                             onSelectOutput = vm::selectOutput,
-                            onSelectPreset = vm::selectPreset,
                             onModeChange = vm::selectMode,
                             onStart = { if (hasMic()) vm.start() else permission.launch(Manifest.permission.RECORD_AUDIO) },
                             onStop = vm::stop,
