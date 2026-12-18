@@ -188,7 +188,7 @@ private fun TalkSwitch(state: SessionState, mode: InteractionMode, ready: Boolea
                     // Screen-reader users can't press and hold, so expose a toggle action too.
                     onClick(label = if (isLive) "Stop" else "Start") { toggle(); true }
                 }
-                .then(talkGesture(mode, start, stop, toggle)),
+                .talkGesture(mode, start, stop, toggle),
         ) {
             Text(
                 talkLabel(mode, isLive),
@@ -207,11 +207,11 @@ private data class TalkHandlers(val start: () -> Unit, val stop: () -> Unit, val
 private fun talkHandlers(canAct: Boolean, a: LiveActions): TalkHandlers =
     if (canAct) TalkHandlers(a.onStart, a.onStop, a.onToggle) else TalkHandlers(a.onInvalid, {}, a.onInvalid)
 
-private fun talkGesture(mode: InteractionMode, onStart: () -> Unit, onStop: () -> Unit, toggle: () -> Unit): Modifier =
+private fun Modifier.talkGesture(mode: InteractionMode, onStart: () -> Unit, onStop: () -> Unit, toggle: () -> Unit): Modifier =
     if (mode == InteractionMode.HOLD) {
         // Consume every change until all fingers lift, so a scrolling parent can never steal the
         // hold (FR-04); finally guarantees the stop even if the gesture is cancelled.
-        Modifier.pointerInput(onStart, onStop) {
+        pointerInput(onStart, onStop) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false).consume()
                 onStart()
@@ -226,7 +226,7 @@ private fun talkGesture(mode: InteractionMode, onStart: () -> Unit, onStop: () -
             }
         }
     } else {
-        Modifier.clickable(onClick = toggle)
+        clickable(onClick = toggle)
     }
 
 @Composable

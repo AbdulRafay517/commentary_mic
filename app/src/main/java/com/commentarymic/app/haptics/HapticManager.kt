@@ -5,31 +5,45 @@ import android.os.CombinedVibration
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibrationEffect.Composition
+import android.os.Vibrator
 import android.os.VibratorManager
 
-private data class Step(val primitive: Int, val scale: Float, val delayMs: Int = 0)
-
-private data class Pattern(val steps: List<Step>, val fallback: Int?)
+/** Support check and composition both name the primitives as literal constants, so lint can verify each one. */
+private class Pattern(
+    val supported: (Vibrator) -> Boolean,
+    val fallback: VibrationEffect?,
+    val compose: (Composition) -> Composition,
+)
 
 // ponytail: starting values from the plan; tune on the device and change only these numbers.
 private val patterns = mapOf(
-    HapticEvent.MICROPHONE_ACTIVATED to Pattern(listOf(Step(Composition.PRIMITIVE_CLICK, 1f)), VibrationEffect.EFFECT_CLICK),
-    HapticEvent.MICROPHONE_DEACTIVATED to Pattern(listOf(Step(Composition.PRIMITIVE_QUICK_FALL, 0.7f)), VibrationEffect.EFFECT_TICK),
-    HapticEvent.TOGGLE_ACTIVATED to Pattern(listOf(Step(Composition.PRIMITIVE_THUD, 1f)), VibrationEffect.EFFECT_HEAVY_CLICK),
-    HapticEvent.TOGGLE_DEACTIVATED to Pattern(listOf(Step(Composition.PRIMITIVE_TICK, 0.5f)), VibrationEffect.EFFECT_TICK),
-    HapticEvent.OUTPUT_DISCONNECTED to Pattern(
-        listOf(Step(Composition.PRIMITIVE_CLICK, 1f), Step(Composition.PRIMITIVE_CLICK, 1f, 120)),
-        VibrationEffect.EFFECT_DOUBLE_CLICK,
-    ),
-    HapticEvent.INPUT_DISCONNECTED to Pattern(
-        listOf(Step(Composition.PRIMITIVE_THUD, 1f), Step(Composition.PRIMITIVE_CLICK, 1f, 80), Step(Composition.PRIMITIVE_CLICK, 1f, 80)),
-        null,  // no predefined match: a 200 ms one-shot at full strength
-    ),
-    HapticEvent.RECORDING_SAVED to Pattern(listOf(Step(Composition.PRIMITIVE_QUICK_RISE, 0.4f)), VibrationEffect.EFFECT_TICK),
-    HapticEvent.INVALID_OPERATION to Pattern(
-        listOf(Step(Composition.PRIMITIVE_TICK, 1f), Step(Composition.PRIMITIVE_TICK, 1f, 50)),
-        VibrationEffect.EFFECT_DOUBLE_CLICK,
-    ),
+    HapticEvent.MICROPHONE_ACTIVATED to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_CLICK) }, VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)) {
+        it.addPrimitive(Composition.PRIMITIVE_CLICK, 1f)
+    },
+    HapticEvent.MICROPHONE_DEACTIVATED to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_QUICK_FALL) }, VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)) {
+        it.addPrimitive(Composition.PRIMITIVE_QUICK_FALL, 0.7f)
+    },
+    HapticEvent.TOGGLE_ACTIVATED to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_THUD) }, VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)) {
+        it.addPrimitive(Composition.PRIMITIVE_THUD, 1f)
+    },
+    HapticEvent.TOGGLE_DEACTIVATED to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_TICK) }, VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)) {
+        it.addPrimitive(Composition.PRIMITIVE_TICK, 0.5f)
+    },
+    HapticEvent.OUTPUT_DISCONNECTED to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_CLICK) }, VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)) {
+        it.addPrimitive(Composition.PRIMITIVE_CLICK, 1f).addPrimitive(Composition.PRIMITIVE_CLICK, 1f, 120)
+    },
+    // No predefined match: falls back to a 200 ms one-shot at full strength.
+    HapticEvent.INPUT_DISCONNECTED to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_THUD, Composition.PRIMITIVE_CLICK) }, null) {
+        it.addPrimitive(Composition.PRIMITIVE_THUD, 1f)
+            .addPrimitive(Composition.PRIMITIVE_CLICK, 1f, 80)
+            .addPrimitive(Composition.PRIMITIVE_CLICK, 1f, 80)
+    },
+    HapticEvent.RECORDING_SAVED to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_QUICK_RISE) }, VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)) {
+        it.addPrimitive(Composition.PRIMITIVE_QUICK_RISE, 0.4f)
+    },
+    HapticEvent.INVALID_OPERATION to Pattern({ v -> v.areAllPrimitivesSupported(Composition.PRIMITIVE_TICK) }, VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)) {
+        it.addPrimitive(Composition.PRIMITIVE_TICK, 1f).addPrimitive(Composition.PRIMITIVE_TICK, 1f, 50)
+    },
 )
 
 private const val ONE_SHOT_MS = 200L
@@ -53,11 +67,9 @@ class HapticManager(context: Context) {
         e.category == HapticCategory.ACTIVATION || e.category == HapticCategory.DEACTIVATION || e == HapticEvent.INVALID_OPERATION
 
     private fun effectFor(p: Pattern): VibrationEffect {
-        val primitives = p.steps.map { it.primitive }.toIntArray()
         return when {
-            vibrator.areAllPrimitivesSupported(*primitives) ->
-                p.steps.fold(VibrationEffect.startComposition()) { c, s -> c.addPrimitive(s.primitive, s.scale, s.delayMs) }.compose()
-            p.fallback != null -> VibrationEffect.createPredefined(p.fallback)
+            p.supported(vibrator) -> p.compose(VibrationEffect.startComposition()).compose()
+            p.fallback != null -> p.fallback
             else -> VibrationEffect.createOneShot(ONE_SHOT_MS, MAX_AMPLITUDE)
         }
     }
