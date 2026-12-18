@@ -16,16 +16,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
@@ -44,10 +47,12 @@ import com.commentarymic.app.service.SessionService
 import com.commentarymic.app.session.SessionRequest
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.session.InteractionMode
+import com.commentarymic.app.ui.AppShell
 import com.commentarymic.app.ui.Phase0Actions
 import com.commentarymic.app.ui.Phase0Screen
 import com.commentarymic.app.ui.RecordingItem
 import com.commentarymic.app.ui.Selection
+import com.commentarymic.app.ui.theme.CommentaryMicTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -150,6 +155,8 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() = controller.stop()
 
+    fun finishOnboarding() = persist { it.copy(onboardingDone = true) }
+
     fun play(file: File) {
         stopPlayback()
         try {
@@ -181,7 +188,8 @@ class MainActivity : ComponentActivity() {
         keepScreenOnWhileSessionRuns()
         setContent {
             val context = LocalContext.current
-            val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            // Null until DataStore answers, so a returning user never sees onboarding flash by.
+            val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = null)
             val ui by vm.controller.ui.collectAsStateWithLifecycle()
             val sel by vm.selection.collectAsStateWithLifecycle()
             val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -191,21 +199,31 @@ class MainActivity : ComponentActivity() {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
             }
-            MaterialTheme(colorScheme = scheme) {
-                Scaffold { padding ->
-                    Phase0Screen(
-                        ui = ui,
-                        selection = sel,
-                        actions = Phase0Actions(
-                            onSelectInput = vm::selectInput,
-                            onSelectOutput = vm::selectOutput,
-                            onModeChange = vm::selectMode,
-                            onStart = { if (hasMic()) vm.start() else permission.launch(Manifest.permission.RECORD_AUDIO) },
-                            onStop = vm::stop,
-                            onToggle = { if (hasMic()) vm.toggle() else permission.launch(Manifest.permission.RECORD_AUDIO) },
-                            onPlay = vm::play,
-                        ),
-                        modifier = Modifier.fillMaxSize().padding(padding),
+            val current = settings ?: return@setContent
+            CommentaryMicTheme(current.theme) {
+                Surface(Modifier.fillMaxSize()) {
+                    AppShell(
+                        settings = current,
+                        onboarding = { InterimScreen("Commentary Mic", "Get started") { vm.finishOnboarding() } },
+                        live = {
+                            Phase0Screen(
+                                ui = ui,
+                                selection = sel,
+                                actions = Phase0Actions(
+                                    onSelectInput = vm::selectInput,
+                                    onSelectOutput = vm::selectOutput,
+                                    onModeChange = vm::selectMode,
+                                    onStart = { if (hasMic()) vm.start() else permission.launch(Manifest.permission.RECORD_AUDIO) },
+                                    onStop = vm::stop,
+                                    onToggle = { if (hasMic()) vm.toggle() else permission.launch(Manifest.permission.RECORD_AUDIO) },
+                                    onPlay = vm::play,
+                                ),
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        },
+                        recordings = { InterimScreen("Recordings", null) {} },
+                        settingsScreen = { openDiagnostics -> InterimScreen("Settings", "Diagnostics", openDiagnostics) },
+                        diagnostics = { back -> InterimScreen("Diagnostics", "Back", back) },
                     )
                 }
             }
@@ -232,5 +250,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+// ponytail: stands in for the screens Tasks 11, 13, 14 and 16 build; deleted with Phase0Screen in Task 12.
+@Composable
+private fun InterimScreen(title: String, action: String?, onAction: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+        if (action != null) Button(onClick = onAction) { Text(action) }
     }
 }

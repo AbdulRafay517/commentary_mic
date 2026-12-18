@@ -10,7 +10,7 @@
     <application
         android:name=".CommentaryMicApp"
         android:label="Commentary Mic"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.CommentaryMic">
         <activity
             android:name=".MainActivity"
             android:exported="true">
