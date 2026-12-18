@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.core.content.FileProvider
+import androidx.core.net.toUri
+import com.commentarymic.app.data.db.RecordingEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -42,10 +45,53 @@ fun persistFolder(context: Context, treeUri: Uri) {
     )
 }
 
-fun folderName(context: Context, treeUri: Uri): String? {
-    val doc = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
-    return runCatching {
-        context.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
-    }.getOrNull()
+fun folderName(context: Context, treeUri: Uri): String? =
+    documentName(context, DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri)))
+
+fun validRecordingName(name: String): String {
+    val trimmed = name.trim()
+    require(trimmed.isNotEmpty()) { "Name can't be empty" }
+    require('/' !in trimmed) { "Name can't contain /" }
+    return trimmed
 }
+
+private fun localFile(r: RecordingEntity): File? = r.fileUri.toUri().takeIf { it.scheme == "file" }?.path?.let(::File)
+
+/** Renames in place; the provider may adjust the name, so the row keeps what it actually assigned. */
+suspend fun renameRecording(context: Context, r: RecordingEntity, newName: String): RecordingEntity =
+    withContext(Dispatchers.IO) {
+        val name = validRecordingName(newName)
+        val file = localFile(r)
+        if (file != null) {
+            // App-storage takes are named by id on disk; the display name lives in the row only.
+            r.copy(displayName = name)
+        } else {
+            val renamed = DocumentsContract.renameDocument(context.contentResolver, r.fileUri.toUri(), "$name.m4a")
+                ?: throw IOException("The folder refused the new name")
+            val assigned = documentName(context, renamed)?.removeSuffix(".m4a") ?: name
+            r.copy(displayName = assigned, fileUri = renamed.toString())
+        }
+    }
+
+suspend fun deleteRecording(context: Context, r: RecordingEntity) = withContext(Dispatchers.IO) {
+    val file = localFile(r)
+    when {
+        r.fileUri.isEmpty() -> Unit
+        file != null -> if (!file.delete() && file.exists()) throw IOException("Could not delete ${file.name}")
+        !DocumentsContract.deleteDocument(context.contentResolver, r.fileUri.toUri()) -> throw IOException("The folder refused the delete")
+    }
+}
+
+fun shareIntent(context: Context, r: RecordingEntity): Intent {
+    val uri = localFile(r)?.let { FileProvider.getUriForFile(context, "${context.packageName}.files", it) } ?: r.fileUri.toUri()
+    return Intent(Intent.ACTION_SEND)
+        .setType("audio/mp4")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .putExtra(Intent.EXTRA_TITLE, r.displayName)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
+private fun documentName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+}.getOrNull()

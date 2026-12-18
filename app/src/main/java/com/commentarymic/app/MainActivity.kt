@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.commentarymic.app.data.settings.AppSettings
 import com.commentarymic.app.platform.folderName
+import com.commentarymic.app.platform.shareIntent
 import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.session.SessionState
 import com.commentarymic.app.ui.AppShell
@@ -46,6 +49,9 @@ import com.commentarymic.app.ui.live.LiveViewModel
 import com.commentarymic.app.ui.onboarding.OnboardingActions
 import com.commentarymic.app.ui.onboarding.OnboardingScreen
 import com.commentarymic.app.ui.onboarding.OnboardingState
+import com.commentarymic.app.ui.recordings.RecordingsActions
+import com.commentarymic.app.ui.recordings.RecordingsScreen
+import com.commentarymic.app.ui.recordings.RecordingsViewModel
 import com.commentarymic.app.ui.theme.CommentaryMicTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -59,6 +65,7 @@ private val busyStates = setOf(
 
 class MainActivity : ComponentActivity() {
     private val vm: LiveViewModel by viewModels()
+    private val library: RecordingsViewModel by viewModels()
     private val grants = mutableStateOf(false to false)
     private val micAsked = mutableStateOf(false)
 
@@ -143,7 +150,32 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                 )
             },
-            recordings = { InterimScreen("Recordings", null) {} },
+            recordings = {
+                val items by library.items.collectAsStateWithLifecycle()
+                val player by library.player.collectAsStateWithLifecycle()
+                val message by library.message.collectAsStateWithLifecycle()
+                LaunchedEffect(message) {
+                    message?.let {
+                        Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                        library.clearMessage()
+                    }
+                }
+                RecordingsScreen(
+                    items = items,
+                    player = player,
+                    actions = RecordingsActions(
+                        onPlay = library::play,
+                        onPause = library::pause,
+                        onResume = library::resume,
+                        onSeek = library::seek,
+                        onClosePlayer = library::closePlayer,
+                        onRename = { row, name -> library.rename(row, name) },
+                        onDelete = { library.delete(it) },
+                        onShare = { startActivity(Intent.createChooser(shareIntent(context, it), null)) },
+                        onMove = { if (!library.moveToFolder(settings.folderUri != null)) folder.launch(null) },
+                    ),
+                )
+            },
             settingsScreen = { openDiagnostics -> InterimScreen("Settings", "Diagnostics", openDiagnostics) },
             diagnostics = { back -> InterimScreen("Diagnostics", "Back", back) },
         )
@@ -179,7 +211,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// ponytail: stands in for the screens Tasks 13, 14 and 16 build.
+// ponytail: stands in for the screens Tasks 14 and 16 build.
 @Composable
 private fun InterimScreen(title: String, action: String?, onAction: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {

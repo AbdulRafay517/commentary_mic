@@ -51,6 +51,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     val controller = app.graph.controller
     private val settings = app.graph.settings
     private val sessions = app.graph.db.sessions()
+    private val store = app.graph.store
     private var saved = AppSettings()
     private val picks = MutableStateFlow(Picks())
 
@@ -130,9 +131,13 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun finishOnboarding() = persist { it.copy(onboardingDone = true) }
 
+    /** A new folder also takes every take still waiting in app storage. */
     fun saveFolder(uri: Uri) {
         persistFolder(getApplication(), uri)
-        persist { it.copy(folderUri = uri.toString()) }
+        viewModelScope.launch {
+            settings.update { it.copy(folderUri = uri.toString()) }
+            store.retryExports()
+        }
     }
 
     /** Onboarding's route check: 3 s of live monitoring, then the take is thrown away. */
