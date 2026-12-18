@@ -1,5 +1,6 @@
 package com.commentarymic.app.ui
 
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -63,6 +64,7 @@ class AccessibilityTest {
                 initialStep = OnboardingStep.DEVICES,
             )
         },
+        { AppShell(AppSettings(onboardingDone = true), {}, { Text("Live page") }, { Text("Recordings page") }, { _, _ -> Text("Settings page") }, {}) },
     )
 
     private fun clickables(): List<SemanticsNodeInteraction> {

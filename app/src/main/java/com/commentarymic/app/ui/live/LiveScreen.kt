@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.commentarymic.app.audio.AudioDeviceOption
 import com.commentarymic.app.session.InteractionMode
@@ -88,11 +89,11 @@ private val live = setOf(SessionState.PREPARING, SessionState.ACTIVE, SessionSta
 private val tabular = TextStyle(fontFeatureSettings = "tnum")
 
 @Composable
-fun LiveScreen(state: LiveState, actions: LiveActions, modifier: Modifier = Modifier) {
+fun LiveScreen(state: LiveState, actions: LiveActions, modifier: Modifier = Modifier, bottomInset: Dp = 0.dp) {
     val ui = state.ui
     val unlocked = ui.state in startable // FR-13: routing is locked for the whole session
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+        modifier.verticalScroll(rememberScrollState()).padding(20.dp).padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         state.banner?.let { Banner(it) }

@@ -6,6 +6,11 @@ All notable changes to Commentary Mic are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The bottom navigation is now a floating glass pill that pages scroll beneath, and its selected capsule follows your finger.
+- Swipe left or right to move between Live, Recordings and Settings, with an animated transition whether you swipe or tap. Swiping is paused while you hold to talk.
+
 ## [1.0.0] - 2026-12-18
 
 First release.
