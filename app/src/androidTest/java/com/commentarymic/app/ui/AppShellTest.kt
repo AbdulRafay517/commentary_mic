@@ -18,7 +18,6 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -116,22 +115,26 @@ class AppShellTest {
                 )
             },
             settingsScreen = { inset, openDiagnostics ->
-                SettingsScreen(
-                    AppSettings(), null, Effect.entries.toSet(), rawSupported = true, live = false,
-                    actions = SettingsActions({}, {}, {}, openDiagnostics),
-                    bottomInset = inset,
-                )
+                Box(Modifier.fillMaxSize().testTag("settings-page")) {
+                    SettingsScreen(
+                        AppSettings(), null, Effect.entries.toSet(), rawSupported = true, live = false,
+                        actions = SettingsActions({}, {}, {}, openDiagnostics),
+                        bottomInset = inset,
+                    )
+                }
             },
         )
         rule.onNodeWithText("Recordings").performClick()
+        rule.onNodeWithTag("recordings-page").assertIsDisplayed()
+        rule.onNodeWithText("Recordings").assertIsSelected()
 
         for (tab in listOf("Settings", "Recordings")) {
             rule.mainClock.autoAdvance = false
             try {
-                rule.onNodeWithText(tab).performTouchInput { click() }
+                rule.onNodeWithText(tab).performClick()
                 rule.mainClock.advanceTimeBy(128)
                 rule.onNodeWithTag("recordings-page").assertIsDisplayed()
-                rule.onNodeWithTag("settings-list").assertIsDisplayed()
+                rule.onNodeWithTag("settings-page").assertIsDisplayed()
             } finally {
                 rule.mainClock.autoAdvance = true
             }
