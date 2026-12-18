@@ -9,6 +9,10 @@ plugins {
 
 room3 { schemaDirectory("$projectDir/schemas") }
 
+// The version lives in gradle.properties (appVersion, MAJOR.MINOR.PATCH); the release tag must match it.
+val appVersion = providers.gradleProperty("appVersion").get()
+val (major, minor, patch) = appVersion.split(".").map(String::toInt)
+
 android {
     namespace = "com.commentarymic.app"
     compileSdk {
@@ -20,8 +24,8 @@ android {
         applicationId = "com.commentarymic.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = major * 10_000 + minor * 100 + patch  // minor and patch must stay below 100
+        versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }
