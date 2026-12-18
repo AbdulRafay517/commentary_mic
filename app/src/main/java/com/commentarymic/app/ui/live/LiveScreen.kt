@@ -192,6 +192,7 @@ private fun TalkSwitch(state: SessionState, mode: InteractionMode, ready: Boolea
         ) {
             Text(
                 talkLabel(mode, isLive),
+                textAlign = TextAlign.Center,  // at large font scales the label wraps inside the key, centred
                 style = MaterialTheme.typography.headlineSmall,
                 color = if (isLive) colors.onErrorContainer else colors.onPrimaryContainer,
             )
