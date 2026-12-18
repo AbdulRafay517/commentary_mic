@@ -6,11 +6,13 @@ import android.media.AudioManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import androidx.core.net.toUri
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.commentarymic.app.audio.ProcessingConfig
 import com.commentarymic.app.audio.listDevices
 import com.commentarymic.app.data.db.AppDatabase
+import com.commentarymic.app.recording.RecordingStore
 import com.commentarymic.app.recording.probeM4a
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class SessionEndToEndTest {
@@ -35,6 +38,8 @@ class SessionEndToEndTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val db = Room.inMemoryDatabaseBuilder<AppDatabase>(context).setDriver(AndroidSQLiteDriver()).build()
+
+    private val store = RecordingStore(File(context.cacheDir, "e2e-takes"), db.recordings()) { null }
 
     @After fun closeDb() = db.close()
 
@@ -48,7 +53,7 @@ class SessionEndToEndTest {
 
     @Test fun defaultRouteSessionCompletes() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val controller = SessionController(context, scope, db.sessions())
+        val controller = SessionController(context, scope, db.sessions(), store)
         try {
             controller.start(request(InteractionMode.HOLD))
             withTimeout(1_000) { controller.ui.first { it.state == SessionState.ACTIVE } }
@@ -56,7 +61,8 @@ class SessionEndToEndTest {
             controller.stop()
             val done = withTimeout(3_000) { controller.ui.first { it.state == SessionState.COMPLETED } }
 
-            val probe = checkNotNull(probeM4a(checkNotNull(done.lastRecording)))
+            val take = checkNotNull(db.recordings().get(checkNotNull(done.lastRecordingId)))
+            val probe = checkNotNull(probeM4a(File(checkNotNull(take.fileUri.toUri().path))))
             assertTrue("durationUs=${probe.durationUs}", probe.durationUs >= 1_500_000)
             val row = db.sessions().all().single()
             assertEquals("COMPLETED", row.finalState)
@@ -69,7 +75,7 @@ class SessionEndToEndTest {
     // Two taps before the UI recomposes: the second must still stop the session.
     @Test fun doubleToggleStops() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val controller = SessionController(context, scope, db.sessions())
+        val controller = SessionController(context, scope, db.sessions(), store)
         try {
             val request = request(InteractionMode.TOGGLE)
             controller.toggle(request)

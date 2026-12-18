@@ -2,7 +2,6 @@ package com.commentarymic.app.session
 
 import android.content.Context
 import android.media.AudioManager
-import android.os.Environment
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -14,12 +13,17 @@ import com.commentarymic.app.audio.ProcessingConfig
 import com.commentarymic.app.audio.inputPresetFor
 import com.commentarymic.app.audio.needsSession
 import com.commentarymic.app.audio.removedDeviceIds
+import com.commentarymic.app.data.db.RecordingEntity
 import com.commentarymic.app.data.db.SessionDao
 import com.commentarymic.app.data.db.SessionEntity
 import com.commentarymic.app.recording.AacRecorder
 import com.commentarymic.app.recording.EncodeResult
 import com.commentarymic.app.recording.RECORDING_CHUNK_FRAMES
+import com.commentarymic.app.recording.PendingTake
 import com.commentarymic.app.recording.RecordingStatus
+import com.commentarymic.app.recording.RecordingStore
+import com.commentarymic.app.recording.SAVED_IN_APP_STORAGE
+import com.commentarymic.app.recording.probeM4a
 import com.commentarymic.app.recording.floatToPcm16
 import com.commentarymic.app.recording.recordingStatus
 import com.commentarymic.app.recording.runRecordingLoop
@@ -33,10 +37,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -72,10 +72,6 @@ fun lossEvents(selectedIn: Int, selectedOut: Int, removedIds: Set<Int>, stats: E
 private fun rerouted(selected: Int, actual: Int?): Boolean =
     selected != 0 && actual != null && actual > 0 && actual != selected
 
-/** A FAILED take is deleted, never offered as the last recording. */
-fun publishableRecording(status: RecordingStatus, file: File?): File? =
-    file?.takeIf { status != RecordingStatus.FAILED && it.exists() }
-
 /** While live, the recorder thread only exits on failure (NFR-03: surface it, don't keep "recording"). */
 fun recorderDied(error: Throwable?, threadAlive: Boolean): Boolean = error != null || !threadAlive
 
@@ -95,14 +91,14 @@ data class SessionUi(
     val stats: EngineStats? = null,
     val elapsedMs: Long = 0,
     val message: String? = null,
-    val lastRecording: File? = null,
+    val lastRecordingId: String? = null,
     val lastStatus: RecordingStatus? = null,
     val activeSinceWall: Long? = null,
     val sessionId: String? = null,
     val mode: InteractionMode = InteractionMode.HOLD,
 )
 
-private class Recording(val id: String, val file: File, val recorder: AacRecorder) {
+private class Recording(val take: PendingTake, val recorder: AacRecorder) {
     val stop = AtomicBoolean(false)
     @Volatile var result: EncodeResult? = null
     @Volatile var error: Throwable? = null
@@ -113,6 +109,7 @@ class SessionController(
     private val context: Context,
     private val scope: CoroutineScope,
     private val sessions: SessionDao,
+    private val store: RecordingStore,
 ) {
     // Every mutation runs on this one thread, so start/stop/poll never interleave.
     private val confined = Dispatchers.Default.limitedParallelism(1)
@@ -205,9 +202,10 @@ class SessionController(
         _ui.update { it.copy(state = final, message = message) }
     }
 
-    private fun startRecording(bitrate: Int): Recording {
-        val file = newRecordingFile()
-        val rec = Recording(UUID.randomUUID().toString(), file, AacRecorder(file, 48_000, requestedBitRate = bitrate))
+    // The RECORDING row goes in before any audio is encoded, so a crash from here on is recoverable.
+    private suspend fun startRecording(bitrate: Int): Recording {
+        val take = store.begin(System.currentTimeMillis(), bitrate)
+        val rec = Recording(take, AacRecorder(take.file, 48_000, requestedBitRate = bitrate, sidecar = take.sidecar))
         rec.thread = Thread({ recordOn(rec) }, "cm-recorder").apply { start() }
         return rec
     }
@@ -279,37 +277,37 @@ class SessionController(
         val frames = rec?.result?.framesEncoded ?: 0L
         val error = rec?.error
         val status = recordingStatus(frames, finalStats.recordOverflowFrames, finalStats.inputXRuns, passedInputLost, error)
-        val file = rec?.file
-        // A too-short take is finished but still FAILED: delete it like the other failures.
-        if (status == RecordingStatus.FAILED && file != null && !file.delete() && file.exists()) {
-            Log.e(TAG, "could not delete failed take ${file.name}")
-        }
+        val saved = rec?.let { settle(it.take, status, error) }
         val event = if (status == RecordingStatus.FAILED) SessionEvent.FinalizeFailed else SessionEvent.Finalized
 
         val message = when {
             status == RecordingStatus.FAILED && error == null -> "Recording too short — nothing was saved"
             status == RecordingStatus.FAILED -> "Recording failed: ${error?.message}"
             finalStats.recordOverflowFrames > 0 || finalStats.inputXRuns > 0 -> "Recording incomplete — audio was dropped"
+            saved?.exported == false -> SAVED_IN_APP_STORAGE
             else -> _ui.value.message
         }
-        val saved = publishableRecording(status, file)
         val final = reduce(_ui.value.state, event)
         _ui.update { it.copy(stats = finalStats) }
-        persistSession(final, rec?.id?.takeIf { saved != null })
+        persistSession(final, saved?.id)
         // Publish the end state last and in one update: observers of COMPLETED/FAILED always
         // find its recording, status and session row already in place.
-        _ui.update { it.copy(state = final, message = message, lastRecording = saved, lastStatus = status) }
+        _ui.update { it.copy(state = final, message = message, lastRecordingId = saved?.id, lastStatus = status) }
     }
 
     private fun readStats(): EngineStats =
         EngineStats.from(LongArray(EngineStats.SIZE).also { NativeEngine.nativeStats(it) })
 
-    private fun newRecordingFile(): File {
-        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "recordings").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        return generateSequence(0) { it + 1 }
-            .map { n -> File(dir, if (n == 0) "cm-$stamp.m4a" else "cm-$stamp-$n.m4a") }
-            .first { !it.exists() }
+    /** Too-short takes vanish; failed ones keep a FAILED row; the rest are finalized and exported. */
+    private suspend fun settle(take: PendingTake, status: RecordingStatus, error: Throwable?): RecordingEntity? = try {
+        when {
+            status != RecordingStatus.FAILED -> store.complete(take, status, probeM4a(take.file))
+            error == null -> null.also { store.discard(take) }
+            else -> null.also { store.fail(take, error.message ?: error.javaClass.simpleName) }
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "could not update the library for take ${take.id}", e)
+        null
     }
 
     private suspend fun persistSession(finalState: SessionState, recordingId: String?) {

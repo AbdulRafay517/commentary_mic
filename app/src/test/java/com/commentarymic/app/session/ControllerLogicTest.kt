@@ -41,18 +41,6 @@ class ControllerLogicTest {
 }
 
 class RecordingOutcomeTest {
-    private val file: java.io.File = java.io.File.createTempFile("cm-take", ".m4a").apply { deleteOnExit() }
-
-    @Test fun failedRecordingIsNotPublished() =
-        assertEquals(null, publishableRecording(com.commentarymic.app.recording.RecordingStatus.FAILED, file))
-
-    @Test fun incompleteRecordingIsPublished() =
-        assertEquals(file, publishableRecording(com.commentarymic.app.recording.RecordingStatus.INCOMPLETE, file))
-
-    @Test fun missingFileIsNotPublished() = assertEquals(
-        null, publishableRecording(com.commentarymic.app.recording.RecordingStatus.COMPLETED, java.io.File("/nope.m4a")),
-    )
-
     @Test fun recorderErrorEndsSession() = assertEquals(true, recorderDied(RuntimeException("disk full"), threadAlive = true))
 
     @Test fun recorderThreadExitEndsSession() = assertEquals(true, recorderDied(null, threadAlive = false))
