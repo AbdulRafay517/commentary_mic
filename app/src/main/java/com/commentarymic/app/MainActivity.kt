@@ -3,11 +3,15 @@ package com.commentarymic.app
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -25,11 +29,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,6 +49,8 @@ import com.commentarymic.app.audio.listDevices
 import com.commentarymic.app.data.settings.AppSettings
 import com.commentarymic.app.data.settings.key
 import com.commentarymic.app.data.settings.matchDevice
+import com.commentarymic.app.platform.folderName
+import com.commentarymic.app.platform.persistFolder
 import com.commentarymic.app.recording.probeM4a
 import com.commentarymic.app.service.SessionService
 import com.commentarymic.app.session.SessionRequest
@@ -52,8 +61,12 @@ import com.commentarymic.app.ui.Phase0Actions
 import com.commentarymic.app.ui.Phase0Screen
 import com.commentarymic.app.ui.RecordingItem
 import com.commentarymic.app.ui.Selection
+import com.commentarymic.app.ui.onboarding.OnboardingActions
+import com.commentarymic.app.ui.onboarding.OnboardingScreen
+import com.commentarymic.app.ui.onboarding.OnboardingState
 import com.commentarymic.app.ui.theme.CommentaryMicTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +74,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
+
+private const val TEST_SESSION_MS = 3_000L
 
 private val busyStates = setOf(
     SessionState.PREPARING, SessionState.ACTIVE, SessionState.OUTPUT_LOST,
@@ -157,6 +172,20 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun finishOnboarding() = persist { it.copy(onboardingDone = true) }
 
+    fun saveFolder(uri: Uri) {
+        persistFolder(getApplication(), uri)
+        persist { it.copy(folderUri = uri.toString()) }
+    }
+
+    /** Onboarding's route check: 3 s of live monitoring, then the take is thrown away. */
+    fun startTest() {
+        withRequest { controller.start(it.copy(test = true)) }
+        viewModelScope.launch {
+            delay(TEST_SESSION_MS)
+            controller.stop()
+        }
+    }
+
     fun play(file: File) {
         stopPlayback()
         try {
@@ -181,6 +210,24 @@ class Phase0ViewModel(app: Application) : AndroidViewModel(app) {
 
 class MainActivity : ComponentActivity() {
     private val vm: Phase0ViewModel by viewModels()
+    private val grants = mutableStateOf(false to false)
+    private val micAsked = mutableStateOf(false)
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun currentGrants() = granted(Manifest.permission.RECORD_AUDIO) to
+        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted(Manifest.permission.POST_NOTIFICATIONS))
+
+    private fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
+    // Grants can change in system settings while we are away.
+    override fun onResume() {
+        super.onResume()
+        grants.value = currentGrants()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -194,17 +241,49 @@ class MainActivity : ComponentActivity() {
             val sel by vm.selection.collectAsStateWithLifecycle()
             val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                 vm.setPermissionMessage(if (granted) null else "Microphone permission is required to start a session.")
+                micAsked.value = true
+                grants.value = currentGrants()
             }
             val hasMic = {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
+            }
+            val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+                grants.value = currentGrants()
+            }
+            val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                uri?.let(vm::saveFolder)
             }
             val current = settings ?: return@setContent
             CommentaryMicTheme(current.theme) {
                 Surface(Modifier.fillMaxSize()) {
                     AppShell(
                         settings = current,
-                        onboarding = { InterimScreen("Commentary Mic", "Get started") { vm.finishOnboarding() } },
+                        onboarding = {
+                            val (mic, notify) = grants.value
+                            val folderLabel = remember(current.folderUri) { current.folderUri?.let { folderName(context, it.toUri()) } }
+                            OnboardingScreen(
+                                state = OnboardingState(
+                                    micGranted = mic, micDenied = micAsked.value && !mic, notificationsGranted = notify,
+                                    inputs = sel.inputs, outputs = sel.outputs, input = sel.input, output = sel.output,
+                                    folderName = folderLabel,
+                                    mode = sel.mode, testRunning = ui.state in busyStates,
+                                    inputLevel = ui.stats?.inputPeak ?: 0f,
+                                ),
+                                actions = OnboardingActions(
+                                    requestMic = { permission.launch(Manifest.permission.RECORD_AUDIO) },
+                                    requestNotifications = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    openAppSettings = ::openAppSettings,
+                                    pickFolder = { folder.launch(null) },
+                                    selectInput = vm::selectInput,
+                                    selectOutput = vm::selectOutput,
+                                    selectMode = vm::selectMode,
+                                    startTest = vm::startTest,
+                                    stopTest = vm::stop,
+                                    finish = vm::finishOnboarding,
+                                ),
+                            )
+                        },
                         live = {
                             Phase0Screen(
                                 ui = ui,

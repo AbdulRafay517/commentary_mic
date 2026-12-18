@@ -87,6 +87,7 @@ data class SessionRequest(
     val processing: ProcessingConfig,
     val mode: InteractionMode,
     val bitrate: Int,
+    val test: Boolean = false,  // onboarding route check: monitored, never kept
 )
 
 data class SessionUi(
@@ -139,6 +140,7 @@ class SessionController(
     private var silenced = false
     private var stopReason: String? = null
     private var ticks = 0
+    private var testSession = false
     private var recording: Recording? = null
 
     fun start(request: SessionRequest) {
@@ -174,6 +176,7 @@ class SessionController(
         if (!dispatch(SessionEvent.StartRequested)) return
         val (input, output, processing) = request
         appliedEffects = emptySet()
+        testSession = request.test
         startedAtWall = System.currentTimeMillis()
         outputLostAt = null
         inputLostAt = null
@@ -343,9 +346,10 @@ class SessionController(
     private fun readStats(): EngineStats =
         EngineStats.from(LongArray(EngineStats.SIZE).also { NativeEngine.nativeStats(it) })
 
-    /** Too-short takes vanish; failed ones keep a FAILED row; the rest are finalized and exported. */
+    /** Test and too-short takes vanish; failed ones keep a FAILED row; the rest are finalized and exported. */
     private suspend fun settle(take: PendingTake, status: RecordingStatus, error: Throwable?): RecordingEntity? = try {
         when {
+            testSession -> null.also { store.discard(take) }
             status != RecordingStatus.FAILED -> store.complete(take, status, probeM4a(take.file))
             error == null -> null.also { store.discard(take) }
             else -> null.also { store.fail(take, error.message ?: error.javaClass.simpleName) }
