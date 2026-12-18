@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
             },
-            live = {
+            live = { bottomInset ->
                 LiveScreen(
                     state = live,
                     actions = LiveActions(
@@ -148,9 +148,10 @@ class MainActivity : ComponentActivity() {
                         onInvalid = vm::invalid,
                     ),
                     modifier = Modifier.fillMaxSize(),
+                    bottomInset = bottomInset,
                 )
             },
-            recordings = {
+            recordings = { bottomInset ->
                 val items by library.items.collectAsStateWithLifecycle()
                 val player by library.player.collectAsStateWithLifecycle()
                 val message by library.message.collectAsStateWithLifecycle()
@@ -174,9 +175,10 @@ class MainActivity : ComponentActivity() {
                         onShare = { startActivity(Intent.createChooser(shareIntent(context, it), null)) },
                         onMove = { if (!library.moveToFolder(settings.folderUri != null)) folder.launch(null) },
                     ),
+                    bottomInset = bottomInset,
                 )
             },
-            settingsScreen = { openDiagnostics ->
+            settingsScreen = { bottomInset, openDiagnostics ->
                 SettingsScreen(
                     settings = settings,
                     folderName = folderLabel,
@@ -189,6 +191,7 @@ class MainActivity : ComponentActivity() {
                         changeFolder = { folder.launch(null) },
                         openDiagnostics = openDiagnostics,
                     ),
+                    bottomInset = bottomInset,
                 )
             },
             diagnostics = { back ->
@@ -205,6 +208,8 @@ class MainActivity : ComponentActivity() {
                     back = back,
                 )
             },
+            // A hold needs its finger kept on the Live page; a second finger must not swipe that page away.
+            swipeEnabled = !(live.mode == InteractionMode.HOLD && live.ui.state in busyStates),
         )
     }
 

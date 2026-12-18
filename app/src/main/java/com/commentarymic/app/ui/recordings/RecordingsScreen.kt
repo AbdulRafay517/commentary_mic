@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.commentarymic.app.data.db.RecordingEntity
 import com.commentarymic.app.recording.RecordingStatus
@@ -55,7 +56,13 @@ data class RecordingsActions(
 )
 
 @Composable
-fun RecordingsScreen(items: List<RecordingEntity>, player: PlayerState?, actions: RecordingsActions, modifier: Modifier = Modifier) {
+fun RecordingsScreen(
+    items: List<RecordingEntity>,
+    player: PlayerState?,
+    actions: RecordingsActions,
+    modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp,
+) {
     if (items.isEmpty()) {
         Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(
@@ -66,7 +73,7 @@ fun RecordingsScreen(items: List<RecordingEntity>, player: PlayerState?, actions
         }
         return
     }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + bottomInset)) {
         items(items, key = { it.id }) { row ->
             RecordingRow(row, actions)
             HorizontalDivider()

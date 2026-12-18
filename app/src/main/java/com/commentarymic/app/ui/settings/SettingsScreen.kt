@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.commentarymic.app.audio.Effect
 import com.commentarymic.app.data.settings.AppSettings
@@ -50,10 +51,14 @@ fun SettingsScreen(
     rawSupported: Boolean,
     live: Boolean,
     actions: SettingsActions,
+    bottomInset: Dp = 0.dp,
 ) {
     val on = !live
     val update = actions.update
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(
+        modifier = Modifier.testTag("settings-list"),
+        contentPadding = PaddingValues(bottom = 24.dp + bottomInset),
+    ) {
         item { Section("Session") }
         item {
             Choice("Talk control", InteractionMode.entries, settings.interactionMode, on, { modeLabel(it) }) { m ->
