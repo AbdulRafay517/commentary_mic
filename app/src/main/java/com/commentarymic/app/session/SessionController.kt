@@ -42,6 +42,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -119,9 +122,12 @@ class SessionController(
     private val store: RecordingStore,
     private val recoveryDone: suspend () -> Unit = {},
     private val interruptions: Flow<Interruption> = InterruptionMonitor(context).events(),
+    private val freeSpace: (File) -> Long = ::freeBytes,
 ) {
-    // Every mutation runs on this one thread, so start/stop/poll never interleave.
+    // Every mutation runs on this one thread, and each whole operation holds [lock]: the dispatcher alone
+    // would let a stop run while a start is suspended in a DB write, leaking a live recorder.
     private val confined = Dispatchers.Default.limitedParallelism(1)
+    private val lock = Mutex()
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val _ui = MutableStateFlow(SessionUi())
     val ui: StateFlow<SessionUi> = _ui.asStateFlow()
@@ -147,7 +153,7 @@ class SessionController(
     private var recording: Recording? = null
 
     fun start(request: SessionRequest) {
-        scope.launch(confined) { doStart(request) }
+        scope.launch(confined) { lock.withLock { doStart(request) } }
     }
 
     /** One-off notices, such as the launch recovery result; shown until the next session replaces them. */
@@ -156,13 +162,13 @@ class SessionController(
     }
 
     fun stop() {
-        scope.launch(confined) { if (dispatch(SessionEvent.StopRequested)) finishSession() }
+        scope.launch(confined) { lock.withLock { if (dispatch(SessionEvent.StopRequested)) finishSession() } }
     }
 
     /** Decided on the confined thread, not from the UI's last frame, so a fast double tap still stops. */
     fun toggle(request: SessionRequest) {
         scope.launch(confined) {
-            if (dispatch(SessionEvent.StopRequested)) finishSession() else doStart(request)
+            lock.withLock { if (dispatch(SessionEvent.StopRequested)) finishSession() else doStart(request) }
         }
     }
 
@@ -207,7 +213,7 @@ class SessionController(
             )
         }
 
-        if (!canStartRecording(freeBytes(store.dir))) return failSetup("Not enough free storage to record (need 50 MB)")
+        if (!canStartRecording(freeSpace(store.dir))) return failSetup("Not enough free storage to record (need 50 MB)")
 
         NativeEngine.nativeSetGainDb(processing.gainDb)
         val preset = inputPresetFor(processing, unprocessedSupported())
@@ -231,7 +237,11 @@ class SessionController(
         startupMs = activeSince - startRequestedAt
         _ui.update { it.copy(activeSinceWall = System.currentTimeMillis()) }
         removedJob = scope.launch(confined) { removedDeviceIds(audioManager).collect { removedIds += it } }
-        interruptionJob = scope.launch(confined) { interruptions.collect { handleInterruption(it) } }
+        // Each interruption is handled in its own coroutine: finishSession cancels this collector,
+        // and a stop running inside it would be cancelled halfway through finalizing.
+        interruptionJob = scope.launch(confined) {
+            interruptions.collect { i -> scope.launch(confined) { lock.withLock { handleInterruption(i) } } }
+        }
         scope.launch(confined) { pollWhileLive() }
     }
 
@@ -275,23 +285,29 @@ class SessionController(
     }
 
     private suspend fun pollWhileLive() {
-        while (scope.isActive && _ui.value.state in setOf(SessionState.ACTIVE, SessionState.OUTPUT_LOST)) {
+        while (scope.isActive) {
             delay(POLL_MS)
-            if (_ui.value.state !in setOf(SessionState.ACTIVE, SessionState.OUTPUT_LOST)) return
-            val stats = readStats()
-            lastLiveStats = stats
-            _ui.update { it.copy(stats = stats, elapsedMs = SystemClock.elapsedRealtime() - activeSince) }
-            val ui = _ui.value
-            lossEvents(ui.input?.id ?: 0, ui.output?.id ?: 0, removedIds, stats).forEach { handleLoss(it) }
-            if (++ticks % STORAGE_CHECK_TICKS == 0) {
-                val free = freeBytes(store.dir)
-                if (free < STOP_FREE_BYTES) handleInterruption(Interruption.LowStorage(free))
-            }
-            val rec = recording
-            if (rec != null && recorderDied(rec.error, rec.thread.isAlive) && dispatch(SessionEvent.StopRequested)) {
-                finishSession()
-            }
+            if (!lock.withLock { pollOnce() }) return
         }
+    }
+
+    /** One tick of live monitoring; false once the session is no longer live. */
+    private suspend fun pollOnce(): Boolean {
+        if (_ui.value.state !in setOf(SessionState.ACTIVE, SessionState.OUTPUT_LOST)) return false
+        val stats = readStats()
+        lastLiveStats = stats
+        _ui.update { it.copy(stats = stats, elapsedMs = SystemClock.elapsedRealtime() - activeSince) }
+        val ui = _ui.value
+        lossEvents(ui.input?.id ?: 0, ui.output?.id ?: 0, removedIds, stats).forEach { handleLoss(it) }
+        if (++ticks % STORAGE_CHECK_TICKS == 0) {
+            val free = freeSpace(store.dir)
+            if (free < STOP_FREE_BYTES) handleInterruption(Interruption.LowStorage(free))
+        }
+        val rec = recording
+        if (rec != null && recorderDied(rec.error, rec.thread.isAlive) && dispatch(SessionEvent.StopRequested)) {
+            finishSession()
+        }
+        return true
     }
 
     private suspend fun handleInterruption(i: Interruption) {
