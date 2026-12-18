@@ -14,6 +14,7 @@ import androidx.test.uiautomator.UiDevice
 import com.commentarymic.app.service.SessionService
 import com.commentarymic.app.session.InteractionMode
 import com.commentarymic.app.session.SessionState
+import com.commentarymic.app.ui.live.LiveViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -34,15 +35,15 @@ class BackgroundSessionTest {
     private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
     private val notifications = context.getSystemService(NotificationManager::class.java)
 
-    private fun awaitState(vm: Phase0ViewModel, timeoutMs: Long, vararg states: SessionState) =
+    private fun awaitState(vm: LiveViewModel, timeoutMs: Long, vararg states: SessionState) =
         runBlocking { withTimeout(timeoutMs) { vm.controller.ui.first { it.state in states } } }
 
     private fun sessionNotification() = notifications.activeNotifications.firstOrNull { it.id == SessionService.NOTIFICATION_ID }
 
-    private fun withVm(mode: InteractionMode, block: (Phase0ViewModel) -> Unit) {
+    private fun withVm(mode: InteractionMode, block: (LiveViewModel) -> Unit) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var vm: Phase0ViewModel
-            scenario.onActivity { vm = ViewModelProvider(it)[Phase0ViewModel::class.java] }
+            lateinit var vm: LiveViewModel
+            scenario.onActivity { vm = ViewModelProvider(it)[LiveViewModel::class.java] }
             scenario.onActivity { vm.selectMode(mode) }
             try {
                 block(vm)
