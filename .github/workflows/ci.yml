@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Native host tests
+        run: |
+          for t in app/src/main/cpp/test/*_test.cpp; do
+            g++ -std=c++17 -O1 -Wall -Wextra -Iapp/src/main/cpp "$t" -o "$RUNNER_TEMP/host_test" -lpthread
+            "$RUNNER_TEMP/host_test"
+          done
+
+      # assembleRelease is unsigned here; it proves the R8 and native release build still works.
+      - name: Unit tests, lint, release build
+        run: ./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
