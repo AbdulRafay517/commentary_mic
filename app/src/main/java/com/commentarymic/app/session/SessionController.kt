@@ -141,6 +141,9 @@ class SessionController(
     private var stopReason: String? = null
     private var ticks = 0
     private var testSession = false
+    private var startRequestedAt = 0L
+    private var stopRequestedAt: Long? = null
+    private var startupMs: Long? = null
     private var recording: Recording? = null
 
     fun start(request: SessionRequest) {
@@ -166,7 +169,15 @@ class SessionController(
     private fun dispatch(event: SessionEvent): Boolean {
         val before = _ui.value.state
         val after = reduce(before, event)
-        if (after != before) _ui.update { it.copy(state = after) }
+        if (after != before) {
+            // NFR-05/06 clocks: every start and every stop path goes through here.
+            when (event) {
+                SessionEvent.StartRequested -> startRequestedAt = SystemClock.elapsedRealtime()
+                SessionEvent.StopRequested -> stopRequestedAt = SystemClock.elapsedRealtime()
+                else -> Unit
+            }
+            _ui.update { it.copy(state = after) }
+        }
         return after != before
     }
 
@@ -183,6 +194,8 @@ class SessionController(
         passedInputLost = false
         silenced = false
         stopReason = null
+        stopRequestedAt = null
+        startupMs = null
         ticks = 0
         lastLiveStats = null
         removedIds.clear()
@@ -215,6 +228,7 @@ class SessionController(
         recording = startRecording(request.bitrate)
         dispatch(SessionEvent.StreamsReady)
         activeSince = SystemClock.elapsedRealtime()
+        startupMs = activeSince - startRequestedAt
         _ui.update { it.copy(activeSinceWall = System.currentTimeMillis()) }
         removedJob = scope.launch(confined) { removedDeviceIds(audioManager).collect { removedIds += it } }
         interruptionJob = scope.launch(confined) { interruptions.collect { handleInterruption(it) } }
@@ -226,7 +240,7 @@ class SessionController(
 
     private suspend fun failSetup(message: String) {
         val final = reduce(_ui.value.state, SessionEvent.SetupFailed)
-        persistSession(final, null)
+        persistSession(final, null, finalizeMs = null)
         _ui.update { it.copy(state = final, message = message) }
     }
 
@@ -309,6 +323,8 @@ class SessionController(
     }
 
     private suspend fun finishSession() {
+        // Input loss finishes without a StopRequested; its clock starts here.
+        val stopAt = stopRequestedAt ?: SystemClock.elapsedRealtime()
         removedJob?.cancel()
         interruptionJob?.cancel()
         NativeEngine.nativeStop()
@@ -337,7 +353,7 @@ class SessionController(
         }
         val final = reduce(_ui.value.state, event)
         _ui.update { it.copy(stats = finalStats) }
-        persistSession(final, saved?.id)
+        persistSession(final, saved?.id, finalizeMs = SystemClock.elapsedRealtime() - stopAt)
         // Publish the end state last and in one update: observers of COMPLETED/FAILED always
         // find its recording, status and session row already in place.
         _ui.update { it.copy(state = final, message = message, lastRecordingId = saved?.id, lastStatus = status) }
@@ -359,7 +375,7 @@ class SessionController(
         null
     }
 
-    private suspend fun persistSession(finalState: SessionState, recordingId: String?) {
+    private suspend fun persistSession(finalState: SessionState, recordingId: String?, finalizeMs: Long?) {
         val ui = _ui.value
         val live = lastLiveStats ?: ui.stats
         val counters = ui.stats
@@ -384,8 +400,8 @@ class SessionController(
             recordRingPeakFrames = counters?.recordRingPeakFrames ?: 0,
             inputXRuns = live?.inputXRuns ?: 0,
             appliedEffects = appliedEffects.joinToString(","),
-            startupMs = null,
-            finalizeMs = null,
+            startupMs = startupMs,
+            finalizeMs = finalizeMs,
         )
         try {
             sessions.upsert(row)
