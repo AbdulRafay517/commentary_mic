@@ -15,14 +15,16 @@
 // captured PCM into a playback ring and a recording ring; losing the output never stops capture.
 class AudioEngine {
  public:
-    static constexpr int kStatsSize = 14;
+    static constexpr int kStatsSize = 16;
     static constexpr int32_t kSampleRate = 48000;
     static constexpr int32_t kRecordRingFrames = 2 * kSampleRate;
 
     AudioEngine();
     ~AudioEngine();
 
-    oboe::Result start(int32_t inputDeviceId, int32_t outputDeviceId, int32_t inputPreset);
+    oboe::Result start(int32_t inputDeviceId, int32_t outputDeviceId, int32_t inputPreset, bool allocateSession);
+    void setGainDb(float db);
+    int32_t inputSessionId();
     void stop();
     void closeOutput();
     int32_t readRecording(float* dst, int32_t maxFrames);
@@ -44,6 +46,7 @@ class AudioEngine {
     std::shared_ptr<oboe::AudioStream> output_;
     std::unique_ptr<SpscRingBuffer> playbackRing_;
     std::unique_ptr<SpscRingBuffer> recordRing_;
+    std::vector<float> gainScratch_;  // sized in start(), written only by the input callback
 
     PlaybackPump playbackPump_;
     int32_t actualInputId_ = 0;
@@ -56,6 +59,9 @@ class AudioEngine {
     std::atomic<int64_t> outputFrames_{0};
     std::atomic<int64_t> trimmedFrames_{0};
     std::atomic<int64_t> recordOverflowFrames_{0};
+    std::atomic<int64_t> recordRingPeakFrames_{0};  // session max fill of the record ring
+    std::atomic<int32_t> inputPeakMilli_{0};        // peak |sample| since the last stats read
+    std::atomic<float> gain_{1.f};
     std::atomic<bool> inputLost_{false};
     std::atomic<bool> outputLost_{false};
     std::atomic<bool> outputOpen_{false};

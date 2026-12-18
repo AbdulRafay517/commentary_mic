@@ -8,8 +8,11 @@ import android.os.SystemClock
 import android.util.Log
 import com.commentarymic.app.audio.AudioDeviceOption
 import com.commentarymic.app.audio.EngineStats
+import com.commentarymic.app.audio.InputEffects
 import com.commentarymic.app.audio.InputPreset
 import com.commentarymic.app.audio.NativeEngine
+import com.commentarymic.app.audio.ProcessingConfig
+import com.commentarymic.app.audio.needsSession
 import com.commentarymic.app.audio.removedDeviceIds
 import com.commentarymic.app.diagnostics.RouteReport
 import com.commentarymic.app.recording.AacRecorder
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -103,6 +107,8 @@ class SessionController(private val context: Context, private val scope: Corouti
     val ui: StateFlow<SessionUi> = _ui.asStateFlow()
 
     private var preset = InputPreset.VOICE_RECOGNITION
+    private var effects: InputEffects? = null
+    private var appliedEffects: Set<String> = emptySet()
     private var startedAtWall = 0L
     private var activeSince = 0L
     private var outputLostAt: Long? = null
@@ -113,8 +119,13 @@ class SessionController(private val context: Context, private val scope: Corouti
     private var removedJob: Job? = null
     private var recording: Recording? = null
 
-    fun start(input: AudioDeviceOption, output: AudioDeviceOption, preset: InputPreset) {
-        scope.launch(confined) { doStart(input, output, preset) }
+    fun start(
+        input: AudioDeviceOption,
+        output: AudioDeviceOption,
+        preset: InputPreset,
+        processing: ProcessingConfig = ProcessingConfig(),
+    ) {
+        scope.launch(confined) { doStart(input, output, preset, processing) }
     }
 
     fun stop() {
@@ -122,9 +133,14 @@ class SessionController(private val context: Context, private val scope: Corouti
     }
 
     /** Decided on the confined thread, not from the UI's last frame, so a fast double tap still stops. */
-    fun toggle(input: AudioDeviceOption, output: AudioDeviceOption, preset: InputPreset) {
+    fun toggle(
+        input: AudioDeviceOption,
+        output: AudioDeviceOption,
+        preset: InputPreset,
+        processing: ProcessingConfig = ProcessingConfig(),
+    ) {
         scope.launch(confined) {
-            if (dispatch(SessionEvent.StopRequested)) finishSession() else doStart(input, output, preset)
+            if (dispatch(SessionEvent.StopRequested)) finishSession() else doStart(input, output, preset, processing)
         }
     }
 
@@ -135,9 +151,15 @@ class SessionController(private val context: Context, private val scope: Corouti
         return after != before
     }
 
-    private fun doStart(input: AudioDeviceOption, output: AudioDeviceOption, preset: InputPreset) {
+    private fun doStart(
+        input: AudioDeviceOption,
+        output: AudioDeviceOption,
+        preset: InputPreset,
+        processing: ProcessingConfig,
+    ) {
         if (!dispatch(SessionEvent.StartRequested)) return
         this.preset = preset
+        appliedEffects = emptySet()
         startedAtWall = System.currentTimeMillis()
         outputLostAt = null
         inputLostAt = null
@@ -149,7 +171,8 @@ class SessionController(private val context: Context, private val scope: Corouti
             it.copy(input = input, output = output, route = null, stats = null, elapsedMs = 0, message = null, lastStatus = null)
         }
 
-        val code = NativeEngine.nativeStart(input.id, output.id, preset.oboe)
+        NativeEngine.nativeSetGainDb(processing.gainDb)
+        val code = NativeEngine.nativeStart(input.id, output.id, preset.oboe, needsSession(processing))
         if (code != 0) return failSetup("Could not open the selected audio devices (Oboe error $code)")
 
         val stats = readStats()
@@ -160,6 +183,9 @@ class SessionController(private val context: Context, private val scope: Corouti
             return failSetup("Android routed to a different device than selected")
         }
 
+        effects = InputEffects.attach(NativeEngine.nativeInputSessionId(), processing).also {
+            appliedEffects = it.applied.mapTo(sortedSetOf()) { e -> e.name }
+        }
         recording = startRecording()
         dispatch(SessionEvent.StreamsReady)
         activeSince = SystemClock.elapsedRealtime()
@@ -236,6 +262,8 @@ class SessionController(private val context: Context, private val scope: Corouti
     private fun finishSession() {
         removedJob?.cancel()
         NativeEngine.nativeStop()
+        effects?.release()
+        effects = null
         val finalStats = readStats()
         dispatch(SessionEvent.StreamsStopped)
 
@@ -296,6 +324,7 @@ class SessionController(private val context: Context, private val scope: Corouti
             .put("actualOutputId", counters?.actualOutputId)
             .put("route", ui.route?.toString() ?: JSONObject.NULL)
             .put("preset", preset.name)
+            .put("appliedEffects", JSONArray(appliedEffects))
             .put("sampleRate", counters?.sampleRate)
             .put("inputLatencyMs", live?.inputLatencyMs ?: JSONObject.NULL)
             .put("outputLatencyMs", live?.outputLatencyMs ?: JSONObject.NULL)
