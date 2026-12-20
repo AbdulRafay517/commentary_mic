@@ -1,3 +1,5 @@
+<img src="docs/images/app-icon.svg" alt="Commentary Mic app icon" width="96" align="right">
+
 # Commentary Mic
 
 [![CI](https://github.com/AbdulRafay517/commentary_mic/actions/workflows/ci.yml/badge.svg)](https://github.com/AbdulRafay517/commentary_mic/actions/workflows/ci.yml)
